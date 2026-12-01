@@ -1,5 +1,5 @@
 // sw.js - Service Worker PWA pour Église App
-const CACHE_NAME = 'eglise-app-v2.0';
+const CACHE_NAME = 'eglise-app-v2.1';
 const STATIC_ASSETS = [
   './',
   './index.php',

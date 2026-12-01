@@ -49,6 +49,9 @@ $categories = db()->query("
     ORDER BY c.nom ASC
 ")->fetchAll();
 
+// Marquer les annonces comme lues pour ce visiteur
+mark_section_seen('annonces');
+
 include __DIR__ . '/templates/header.php';
 
 // Hero cinématique Church X

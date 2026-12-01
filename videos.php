@@ -50,6 +50,9 @@ $medias = db()->query("
     ORDER BY m.created_at DESC LIMIT 6
 ")->fetchAll();
 
+// Marquer les vidéos et directs comme vus pour ce visiteur
+mark_section_seen('videos');
+
 include __DIR__ . '/templates/header.php';
 
 // Hero cinématique Church X

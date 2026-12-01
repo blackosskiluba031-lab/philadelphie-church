@@ -140,3 +140,124 @@ function record_view(string $type, int $contentId): void {
         error_log('Erreur record_view: ' . $e->getMessage());
     }
 }
+
+/**
+ * Lit les derniers IDs vus par le visiteur depuis le cookie (ou mémoire)
+ */
+function get_seen_section_ids(): array {
+    $raw = $_COOKIE['eglise_seen_ids'] ?? '';
+    $decoded = $raw ? json_decode($raw, true) : [];
+    return is_array($decoded) ? $decoded : [];
+}
+
+/**
+ * Marque une section comme lue jusqu'au dernier ID publié actuel
+ * À appeler avant l'inclusion de templates/header.php
+ */
+function mark_section_seen(string $section): void {
+    try {
+        $pdo = db();
+        $maxId = 0;
+        if ($section === 'annonces') {
+            $maxId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM annonces WHERE statut = 'publie'")->fetchColumn();
+        } elseif ($section === 'publications') {
+            $maxId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM publications_communaute WHERE statut = 'publie'")->fetchColumn();
+        } elseif ($section === 'evenements') {
+            $maxId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM evenements WHERE statut = 'publie'")->fetchColumn();
+        } elseif ($section === 'videos') {
+            $maxVideoId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM videos WHERE statut = 'publie'")->fetchColumn();
+            $maxStreamId = (int)$pdo->query("SELECT COALESCE(MAX(id), 0) FROM streams WHERE statut IN ('en_direct', 'programme')")->fetchColumn();
+            $seen = get_seen_section_ids();
+            $seen['videos'] = $maxVideoId;
+            $seen['streams'] = $maxStreamId;
+            save_seen_section_ids($seen);
+            return;
+        }
+
+        $seen = get_seen_section_ids();
+        $seen[$section] = $maxId;
+        save_seen_section_ids($seen);
+    } catch (Exception $e) {
+        error_log('Erreur mark_section_seen: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Persiste les IDs vus dans $_COOKIE (en mémoire) et dans le cookie HTTP
+ */
+function save_seen_section_ids(array $seen): void {
+    $json = json_encode($seen);
+    $_COOKIE['eglise_seen_ids'] = $json;
+    if (!headers_sent()) {
+        $isHttps = defined('BASE_URL') && str_starts_with(BASE_URL, 'https://');
+        setcookie('eglise_seen_ids', $json, [
+            'expires'  => time() + 60 * 60 * 24 * 180,
+            'path'     => '/',
+            'secure'   => $isHttps,
+            'httponly' => false,
+            'samesite' => 'Lax',
+        ]);
+    }
+}
+
+/**
+ * Calcule le nombre de nouveautés non lues par section pour la navigation
+ */
+function get_public_unread_counts(): array {
+    static $counts = null;
+    if ($counts !== null) {
+        return $counts;
+    }
+
+    $counts = [
+        'annonces'     => 0,
+        'publications' => 0,
+        'videos'       => 0,
+        'evenements'   => 0,
+        'has_live'     => false,
+        'total'        => 0,
+    ];
+
+    try {
+        $pdo = db();
+        // Force la relecture du cookie potentiellement mis à jour par mark_section_seen()
+        $raw = $_COOKIE['eglise_seen_ids'] ?? '';
+        $seen = $raw ? (json_decode($raw, true) ?: []) : [];
+
+        $seenAnnonces     = (int)($seen['annonces'] ?? 0);
+        $seenPublications = (int)($seen['publications'] ?? 0);
+        $seenVideos       = (int)($seen['videos'] ?? 0);
+        $seenStreams      = (int)($seen['streams'] ?? 0);
+        $seenEvenements   = (int)($seen['evenements'] ?? 0);
+
+        $stmtA = $pdo->prepare("SELECT COUNT(*) FROM annonces WHERE statut = 'publie' AND id > ?");
+        $stmtA->execute([$seenAnnonces]);
+        $counts['annonces'] = (int)$stmtA->fetchColumn();
+
+        $stmtP = $pdo->prepare("SELECT COUNT(*) FROM publications_communaute WHERE statut = 'publie' AND id > ?");
+        $stmtP->execute([$seenPublications]);
+        $counts['publications'] = (int)$stmtP->fetchColumn();
+
+        $stmtV = $pdo->prepare("SELECT COUNT(*) FROM videos WHERE statut = 'publie' AND id > ?");
+        $stmtV->execute([$seenVideos]);
+        $newVideos = (int)$stmtV->fetchColumn();
+
+        $stmtS = $pdo->prepare("SELECT COUNT(*) FROM streams WHERE statut IN ('en_direct', 'programme') AND id > ?");
+        $stmtS->execute([$seenStreams]);
+        $newStreams = (int)$stmtS->fetchColumn();
+
+        $liveCount = (int)$pdo->query("SELECT COUNT(*) FROM streams WHERE statut = 'en_direct'")->fetchColumn();
+        $counts['has_live'] = $liveCount > 0;
+        $counts['videos'] = $newVideos + $newStreams;
+
+        $stmtE = $pdo->prepare("SELECT COUNT(*) FROM evenements WHERE statut = 'publie' AND date_debut >= NOW() AND id > ?");
+        $stmtE->execute([$seenEvenements]);
+        $counts['evenements'] = (int)$stmtE->fetchColumn();
+
+        $counts['total'] = $counts['annonces'] + $counts['publications'] + $counts['videos'] + $counts['evenements'] + ($counts['has_live'] && $counts['videos'] === 0 ? 1 : 0);
+    } catch (Exception $e) {
+        error_log('Erreur get_public_unread_counts: ' . $e->getMessage());
+    }
+
+    return $counts;
+}

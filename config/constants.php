@@ -8,7 +8,7 @@ if (!defined('APP_INIT')) {
 
 // Version de l'application
 define('APP_NAME', 'Philadelphie Church');
-define('APP_VERSION', '2.0.0');
+define('APP_VERSION', '2.0.1');
 
 // Chemins absolus sur le système de fichiers
 define('ROOT_PATH', realpath(__DIR__ . '/..') . DIRECTORY_SEPARATOR);

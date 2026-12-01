@@ -53,6 +53,9 @@ $categories = db()->query("
     ORDER BY c.nom ASC
 ")->fetchAll();
 
+// Marquer les événements comme vus pour ce visiteur
+mark_section_seen('evenements');
+
 include __DIR__ . '/templates/header.php';
 
 // Hero cinématique Church X

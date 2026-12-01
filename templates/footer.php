@@ -106,25 +106,56 @@ $isPage = function ($pattern) use ($currentUri) {
 <!-- ═══════════════════════════════════════════════════════
      BARRE DE NAVIGATION FIXE MOBILE PWA (BOTTOM NAV)
      ═══════════════════════════════════════════════════════ -->
-<nav class="mobile-bottom-nav">
+<?php
+$bottomUnread = function_exists('get_public_unread_counts') ? get_public_unread_counts() : [
+    'annonces' => 0, 'publications' => 0, 'videos' => 0, 'evenements' => 0, 'has_live' => false
+];
+?>
+<nav class="mobile-bottom-nav" aria-label="Navigation mobile">
     <a href="<?= BASE_URL ?>/"
         class="bottom-nav-item <?= ($currentUri === '/' || str_ends_with($currentUri, 'index.php')) ? 'active' : '' ?>">
         <span class="bottom-nav-icon">🏠</span>
         <span>Accueil</span>
     </a>
-    <a href="<?= BASE_URL ?>/evenements.php" class="bottom-nav-item <?= $isPage('evenements') ?>">
-        <span class="bottom-nav-icon">📅</span>
-        <span>Programme</span>
-    </a>
-    <a href="<?= BASE_URL ?>/videos.php" class="bottom-nav-item <?= $isPage('videos') ?>">
-        <span class="bottom-nav-icon">▶️</span>
-        <span>Direct</span>
+    <a href="<?= BASE_URL ?>/annonces.php" class="bottom-nav-item <?= $isPage('annonces') ?>">
+        <span class="bottom-nav-icon">
+            📢
+            <?php if ($bottomUnread['annonces'] > 0): ?>
+                <span class="bottom-nav-badge"><?= $bottomUnread['annonces'] > 9 ? '9+' : $bottomUnread['annonces'] ?></span>
+            <?php endif; ?>
+        </span>
+        <span>Annonces</span>
     </a>
     <a href="<?= BASE_URL ?>/communaute.php" class="bottom-nav-item <?= $isPage('communaute') ?>">
-        <span class="bottom-nav-icon">💬</span>
+        <span class="bottom-nav-icon">
+            💬
+            <?php if ($bottomUnread['publications'] > 0): ?>
+                <span class="bottom-nav-badge"><?= $bottomUnread['publications'] > 9 ? '9+' : $bottomUnread['publications'] ?></span>
+            <?php endif; ?>
+        </span>
         <span>Publications</span>
     </a>
-    <a href="<?= ADMIN_URL ?>/login.php"
+    <a href="<?= BASE_URL ?>/videos.php" class="bottom-nav-item <?= $isPage('videos') ?>">
+        <span class="bottom-nav-icon">
+            ▶️
+            <?php if ($bottomUnread['has_live']): ?>
+                <span class="bottom-nav-badge bottom-nav-badge-live">LIVE</span>
+            <?php elseif ($bottomUnread['videos'] > 0): ?>
+                <span class="bottom-nav-badge"><?= $bottomUnread['videos'] > 9 ? '9+' : $bottomUnread['videos'] ?></span>
+            <?php endif; ?>
+        </span>
+        <span>Direct</span>
+    </a>
+    <a href="<?= BASE_URL ?>/evenements.php" class="bottom-nav-item <?= $isPage('evenements') ?>">
+        <span class="bottom-nav-icon">
+            📅
+            <?php if ($bottomUnread['evenements'] > 0): ?>
+                <span class="bottom-nav-badge"><?= $bottomUnread['evenements'] > 9 ? '9+' : $bottomUnread['evenements'] ?></span>
+            <?php endif; ?>
+        </span>
+        <span>Programme</span>
+    </a>
+    <a href="<?= (function_exists('is_logged_in') && is_logged_in()) ? ADMIN_URL . '/index.php' : ADMIN_URL . '/login.php' ?>"
         class="bottom-nav-item <?= str_contains($currentUri, 'admin') ? 'active' : '' ?>"
         style="color: var(--accent-amber);">
         <span class="bottom-nav-icon">🔐</span>
