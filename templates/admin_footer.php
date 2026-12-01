@@ -24,5 +24,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 </script>
+<?php if (!empty($_SESSION['trigger_sms_worker'])): unset($_SESSION['trigger_sms_worker']); ?>
+<!-- Déclenchement silencieux en arrière-plan du worker SMS (filet de sécurité) -->
+<script>
+window.addEventListener('load', () => {
+    fetch('<?= BASE_URL ?>/api/sms_worker.php?batch=100', {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: true
+    }).catch(() => {});
+});
+</script>
+<?php endif; ?>
 </body>
 </html>

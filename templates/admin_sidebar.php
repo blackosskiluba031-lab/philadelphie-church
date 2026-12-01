@@ -50,6 +50,11 @@ $isActive = function(string $page) use ($currentUri) {
         <li class="menu-item <?= $isActive('notifications') ?>">
             <a href="<?= ADMIN_URL ?>/notifications.php">🔔 Notifications Push</a>
         </li>
+        <?php if (has_role(ROLE_RESPONSABLE)): ?>
+        <li class="menu-item <?= $isActive('sms_gateway') ?>">
+            <a href="<?= ADMIN_URL ?>/sms_gateway.php">📲 Passerelle SMS</a>
+        </li>
+        <?php endif; ?>
         <li class="menu-item <?= $isActive('images_ui') ?>">
             <a href="<?= ADMIN_URL ?>/images_ui.php">🖼️ Images d'arrière-plan</a>
         </li>

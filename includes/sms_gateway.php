@@ -1,0 +1,442 @@
+<?php
+// includes/sms_gateway.php
+// Passerelle SMS multi-fournisseurs + file d'attente pour diffusion en arrière-plan
+
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/db_helpers.php';
+
+/**
+ * Crée automatiquement la table sms_queue si elle n'existe pas encore
+ * (compatible MySQL / TiDB Cloud sans migration manuelle)
+ */
+function ensure_sms_tables(): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        db()->exec("
+            CREATE TABLE IF NOT EXISTS `sms_queue` (
+                `id` BIGINT NOT NULL AUTO_INCREMENT,
+                `annonce_id` INT DEFAULT NULL,
+                `fidele_id` INT DEFAULT NULL,
+                `destinataire_nom` VARCHAR(120) DEFAULT NULL,
+                `telephone` VARCHAR(40) NOT NULL,
+                `message` TEXT NOT NULL,
+                `provider` VARCHAR(40) NOT NULL DEFAULT 'simulation',
+                `statut` ENUM('en_attente','en_cours','envoye','echoue') NOT NULL DEFAULT 'en_attente',
+                `tentatives` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                `reponse_api` TEXT DEFAULT NULL,
+                `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+                `sent_at` DATETIME DEFAULT NULL,
+                PRIMARY KEY (`id`),
+                KEY `idx_sms_statut_id` (`statut`, `id`),
+                KEY `idx_sms_annonce` (`annonce_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+    } catch (Exception $e) {
+        error_log('Erreur ensure_sms_tables: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Récupère la configuration de la passerelle SMS depuis la table parametres
+ */
+function get_sms_config(): array {
+    $secret = get_param('sms_worker_secret', '');
+    if (empty($secret)) {
+        try {
+            $secret = bin2hex(random_bytes(16));
+            set_param('sms_worker_secret', $secret, 'Jeton secret interne pour le worker SMS en arrière-plan');
+        } catch (Exception $e) {
+            $secret = hash('sha256', __DIR__ . php_uname());
+        }
+    }
+
+    return [
+        'enabled'      => get_param('sms_enabled', '0') === '1',
+        'auto_annonces'=> get_param('sms_auto_annonces', '1') === '1',
+        'provider'     => get_param('sms_provider', 'simulation'),
+        'sender_id'    => get_param('sms_sender_id', 'Philadelphie'),
+        'country_code' => get_param('sms_default_country_code', '+243'),
+        'api_url'      => get_param('sms_api_url', ''),
+        'api_user'     => get_param('sms_api_user', ''),
+        'api_key'      => get_param('sms_api_key', ''),
+        'worker_secret'=> $secret,
+    ];
+}
+
+/**
+ * Normalise un numéro de téléphone vers le format international E.164 (ex: +243990945558)
+ */
+function normalize_phone_e164(string $rawPhone, string $defaultCountryCode = '+243'): string {
+    $cleaned = preg_replace('/[^\d+]/', '', trim($rawPhone));
+    if (empty($cleaned)) {
+        return '';
+    }
+
+    $cc = '+' . preg_replace('/\D/', '', $defaultCountryCode ?: '+243');
+    if ($cc === '+') {
+        $cc = '+243';
+    }
+    $ccDigits = ltrim($cc, '+');
+
+    if (str_starts_with($cleaned, '00')) {
+        $cleaned = '+' . substr($cleaned, 2);
+    } elseif (str_starts_with($cleaned, '+')) {
+        // Déjà en format international
+    } elseif (str_starts_with($cleaned, '0')) {
+        // Numéro local type 0990945558 -> +243990945558
+        $cleaned = $cc . ltrim($cleaned, '0');
+    } elseif (str_starts_with($cleaned, $ccDigits) && strlen($cleaned) >= 11) {
+        $cleaned = '+' . $cleaned;
+    } else {
+        $cleaned = $cc . $cleaned;
+    }
+
+    $digitsOnly = preg_replace('/\D/', '', $cleaned);
+    if (strlen($digitsOnly) < 8 || strlen($digitsOnly) > 15) {
+        return '';
+    }
+
+    return '+' . $digitsOnly;
+}
+
+/**
+ * Construit le texte SMS concis à partir d'une annonce
+ */
+function build_annonce_sms_text(string $titre, string $contenu, string $senderLabel = 'Philadelphie Church'): string {
+    $titreClean = trim(preg_replace('/\s+/', ' ', strip_tags($titre)));
+    $bodyClean  = trim(preg_replace('/\s+/', ' ', strip_tags($contenu)));
+
+    $prefix = "[{$senderLabel}] {$titreClean} : ";
+    $maxTotal = 300; // Max 2 segments SMS standard
+    $remaining = $maxTotal - mb_strlen($prefix);
+    if ($remaining < 40) {
+        $remaining = 40;
+    }
+
+    if (mb_strlen($bodyClean) > $remaining) {
+        $bodyClean = rtrim(mb_substr($bodyClean, 0, $remaining - 3)) . '...';
+    }
+
+    return $prefix . $bodyClean;
+}
+
+/**
+ * Met en file d'attente les SMS pour tous les membres actifs éligibles
+ * Retourne le nombre de SMS ajoutés à la file
+ */
+function queue_annonce_sms(int $annonceId, string $titre, string $contenu): int {
+    ensure_sms_tables();
+    $cfg = get_sms_config();
+    if (!$cfg['enabled']) {
+        return 0;
+    }
+
+    $church = get_church_info();
+    $senderName = !empty($cfg['sender_id']) ? $cfg['sender_id'] : ($church['nom'] ?? 'Philadelphie Church');
+    $smsText = build_annonce_sms_text($titre, $contenu, $senderName);
+
+    $stmtFideles = db()->query("
+        SELECT id, nom, prenom, telephone 
+        FROM fideles 
+        WHERE statut = 'actif' 
+          AND recoit_notifications = 1 
+          AND telephone IS NOT NULL 
+          AND TRIM(telephone) <> ''
+    ");
+    $fideles = $stmtFideles->fetchAll();
+
+    if (empty($fideles)) {
+        return 0;
+    }
+
+    $stmtInsert = db()->prepare("
+        INSERT INTO sms_queue (annonce_id, fidele_id, destinataire_nom, telephone, message, provider, statut, created_at) 
+        VALUES (?, ?, ?, ?, ?, ?, 'en_attente', NOW())
+    ");
+
+    $seenPhones = [];
+    $queuedCount = 0;
+
+    foreach ($fideles as $f) {
+        $normalized = normalize_phone_e164((string)$f['telephone'], $cfg['country_code']);
+        if ($normalized === '' || isset($seenPhones[$normalized])) {
+            continue;
+        }
+        $seenPhones[$normalized] = true;
+
+        $fullName = trim(($f['prenom'] ?? '') . ' ' . ($f['nom'] ?? ''));
+        $stmtInsert->execute([
+            $annonceId > 0 ? $annonceId : null,
+            (int)$f['id'],
+            $fullName ?: 'Membre',
+            $normalized,
+            $smsText,
+            $cfg['provider'],
+        ]);
+        $queuedCount++;
+    }
+
+    return $queuedCount;
+}
+
+/**
+ * Lance le worker d'envoi SMS en arrière-plan sans bloquer la page HTTP
+ */
+function trigger_sms_background_worker(): void {
+    $workerScript = realpath(__DIR__ . '/../scripts/sms_worker.php');
+    if (!$workerScript) {
+        return;
+    }
+
+    // Marque en session pour filet de sécurité JS non-bloquant au chargement suivant
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        $_SESSION['trigger_sms_worker'] = true;
+    }
+
+    // Tentative lancement CLI asynchrone (Linux / Docker Render)
+    if (function_exists('exec')) {
+        $phpBin = defined('PHP_BINARY') && PHP_BINARY ? PHP_BINARY : 'php';
+        // Sous Apache mod_php sur Linux, PHP_BINARY peut être apache2; on force php CLI
+        if (stripos(basename($phpBin), 'apache') !== false || stripos(basename($phpBin), 'httpd') !== false) {
+            $phpBin = 'php';
+        }
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            // Windows (Laragon)
+            if (function_exists('popen')) {
+                $cmd = 'start /B "" "' . $phpBin . '" "' . $workerScript . '" --batch=200 > NUL 2>&1';
+                @pclose(@popen($cmd, 'r'));
+            }
+        } else {
+            // Linux / Render Docker
+            $cmd = escapeshellcmd($phpBin) . ' ' . escapeshellarg($workerScript) . ' --batch=200 > /dev/null 2>&1 &';
+            @exec($cmd);
+        }
+    }
+}
+
+/**
+ * Exécute une requête HTTP POST via cURL ou flux PHP natif
+ */
+function sms_http_post(string $url, $body, array $headers = [], ?string $basicAuth = null): array {
+    $isJson = is_array($body) && in_array('Content-Type: application/json', $headers, true);
+    $payload = is_string($body) ? $body : ($isJson ? json_encode($body, JSON_UNESCAPED_UNICODE) : http_build_query($body));
+
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $payload,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        if ($basicAuth !== null) {
+            curl_setopt($ch, CURLOPT_USERPWD, $basicAuth);
+        }
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err  = curl_error($ch);
+        curl_close($ch);
+
+        return [
+            'ok'     => ($err === '' && $code >= 200 && $code < 300),
+            'status' => $code,
+            'body'   => $resp !== false ? (string)$resp : $err,
+        ];
+    }
+
+    // Fallback sans cURL
+    if ($basicAuth !== null) {
+        $headers[] = 'Authorization: Basic ' . base64_encode($basicAuth);
+    }
+    $ctx = stream_context_create([
+        'http' => [
+            'method'        => 'POST',
+            'header'        => implode("\r\n", $headers),
+            'content'       => $payload,
+            'timeout'       => 12,
+            'ignore_errors' => true,
+        ],
+    ]);
+    $resp = @file_get_contents($url, false, $ctx);
+    $status = 0;
+    if (!empty($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+        $status = (int)$m[1];
+    }
+
+    return [
+        'ok'     => ($status >= 200 && $status < 300),
+        'status' => $status,
+        'body'   => $resp !== false ? (string)$resp : 'Erreur réseau HTTP',
+    ];
+}
+
+/**
+ * Envoie un SMS unique via le fournisseur configuré
+ */
+function send_single_sms(string $to, string $message, array $cfg): array {
+    $provider = $cfg['provider'] ?? 'simulation';
+
+    if ($provider === 'simulation') {
+        return [
+            'success' => true,
+            'response' => '[SIMULATION] SMS enregistré pour ' . $to,
+        ];
+    }
+
+    if ($provider === 'africastalking') {
+        $username = trim((string)($cfg['api_user'] ?? ''));
+        $apiKey   = trim((string)($cfg['api_key'] ?? ''));
+        if ($username === '' || $apiKey === '') {
+            return ['success' => false, 'response' => "Configuration Africa's Talking incomplète (Username ou API Key manquant)."];
+        }
+
+        $endpoint = ($username === 'sandbox')
+            ? 'https://api.sandbox.africastalking.com/version1/messaging'
+            : 'https://api.africastalking.com/version1/messaging';
+
+        $fields = [
+            'username' => $username,
+            'to'       => $to,
+            'message'  => $message,
+        ];
+        if (!empty($cfg['sender_id'])) {
+            $fields['from'] = trim($cfg['sender_id']);
+        }
+
+        $res = sms_http_post($endpoint, $fields, [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded',
+            'apiKey: ' . $apiKey,
+        ]);
+
+        return [
+            'success'  => $res['ok'],
+            'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
+        ];
+    }
+
+    if ($provider === 'twilio') {
+        $sid   = trim((string)($cfg['api_user'] ?? ''));
+        $token = trim((string)($cfg['api_key'] ?? ''));
+        $from  = trim((string)($cfg['sender_id'] ?? ''));
+        if ($sid === '' || $token === '' || $from === '') {
+            return ['success' => false, 'response' => 'Configuration Twilio incomplète (SID, Token ou Numéro expéditeur manquant).'];
+        }
+
+        $endpoint = 'https://api.twilio.com/2010-04-01/Accounts/' . rawurlencode($sid) . '/Messages.json';
+        $res = sms_http_post($endpoint, [
+            'To'   => $to,
+            'From' => $from,
+            'Body' => $message,
+        ], [
+            'Accept: application/json',
+            'Content-Type: application/x-www-form-urlencoded',
+        ], $sid . ':' . $token);
+
+        return [
+            'success'  => $res['ok'],
+            'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
+        ];
+    }
+
+    if ($provider === 'webhook') {
+        $url = trim((string)($cfg['api_url'] ?? ''));
+        if ($url === '') {
+            return ['success' => false, 'response' => 'URL de la passerelle HTTP/Android manquante.'];
+        }
+
+        $headers = [
+            'Accept: application/json',
+            'Content-Type: application/json',
+        ];
+        $apiKey = trim((string)($cfg['api_key'] ?? ''));
+        if ($apiKey !== '') {
+            $headers[] = 'Authorization: Bearer ' . $apiKey;
+            $headers[] = 'X-API-Key: ' . $apiKey;
+        }
+        $basicAuth = !empty($cfg['api_user']) && $apiKey !== '' ? ($cfg['api_user'] . ':' . $apiKey) : null;
+
+        // Payload compatible avec la majorité des passerelles HTTP & Android SMS Gateway
+        $payload = [
+            'to'           => $to,
+            'phone'        => $to,
+            'phoneNumbers' => [$to],
+            'message'      => $message,
+            'text'         => $message,
+            'sender'       => $cfg['sender_id'] ?? 'Philadelphie',
+        ];
+
+        $res = sms_http_post($url, $payload, $headers, $basicAuth);
+        return [
+            'success'  => $res['ok'],
+            'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
+        ];
+    }
+
+    return ['success' => false, 'response' => 'Fournisseur SMS inconnu : ' . $provider];
+}
+
+/**
+ * Traite un lot de SMS en attente de manière atomique (sans doublons)
+ */
+function process_sms_queue(int $batchSize = 50): array {
+    ensure_sms_tables();
+    $cfg = get_sms_config();
+    $pdo = db();
+
+    $stats = [
+        'processed' => 0,
+        'sent'      => 0,
+        'failed'    => 0,
+        'remaining' => 0,
+    ];
+
+    if (!$cfg['enabled']) {
+        $stats['remaining'] = (int)$pdo->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'en_attente'")->fetchColumn();
+        return $stats;
+    }
+
+    $limit = max(1, min(200, $batchSize));
+    $stmtIds = $pdo->query("SELECT id FROM sms_queue WHERE statut = 'en_attente' ORDER BY id ASC LIMIT $limit");
+    $ids = $stmtIds->fetchAll(PDO::FETCH_COLUMN);
+
+    $stmtClaim = $pdo->prepare("UPDATE sms_queue SET statut = 'en_cours', tentatives = tentatives + 1 WHERE id = ? AND statut = 'en_attente'");
+    $stmtSelect = $pdo->prepare("SELECT * FROM sms_queue WHERE id = ?");
+    $stmtDone = $pdo->prepare("UPDATE sms_queue SET statut = ?, reponse_api = ?, sent_at = ? WHERE id = ?");
+
+    foreach ($ids as $id) {
+        $id = (int)$id;
+        $stmtClaim->execute([$id]);
+        if ($stmtClaim->rowCount() !== 1) {
+            continue; // Déjà pris par un autre worker
+        }
+
+        $stmtSelect->execute([$id]);
+        $row = $stmtSelect->fetch();
+        if (!$row) {
+            continue;
+        }
+
+        $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
+        $stats['processed']++;
+
+        if ($result['success']) {
+            $stmtDone->execute(['envoye', $result['response'], date('Y-m-d H:i:s'), $id]);
+            $stats['sent']++;
+        } else {
+            $stmtDone->execute(['echoue', $result['response'], null, $id]);
+            $stats['failed']++;
+        }
+    }
+
+    $stats['remaining'] = (int)$pdo->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'en_attente'")->fetchColumn();
+    return $stats;
+}

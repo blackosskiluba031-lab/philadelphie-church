@@ -7,9 +7,17 @@ require_once __DIR__ . '/../config/constants.php';
 require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db_helpers.php';
+require_once __DIR__ . '/../includes/sms_gateway.php';
 
 // Annonces réservées au rôle media et supérieur (Équipe Média, Responsable, Développeur)
 require_role([ROLE_MEDIA, ROLE_RESPONSABLE, ROLE_DEVELOPPEUR]);
+
+ensure_sms_tables();
+$smsConfig = get_sms_config();
+$membresSmsCount = (int)db()->query("
+    SELECT COUNT(*) FROM fideles 
+    WHERE statut = 'actif' AND recoit_notifications = 1 AND telephone IS NOT NULL AND TRIM(telephone) <> ''
+")->fetchColumn();
 
 $adminHeaderTitle = 'Gestion des Annonces';
 $pageTitle = 'Annonces';
@@ -43,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $epingle     = isset($_POST['epingle']) ? 1 : 0;
             $statut      = $_POST['statut'] ?? 'publie';
             $datePub     = !empty($_POST['date_publication']) ? $_POST['date_publication'] : date('Y-m-d H:i:s');
+            $sendSms     = isset($_POST['send_sms']) && $_POST['send_sms'] === '1';
             $adminId     = current_user()['id'];
 
             if (empty($titre)) {
@@ -61,17 +70,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             WHERE id = ?
                         ");
                         $stmt->execute([$titre, $contenu, $categorieId, $epingle, $statut, $datePub, $id]);
+                        $targetAnnonceId = $id;
                         log_admin_action($adminId, 'Modification annonce', ['titre' => $titre]);
-                        set_flash('success', "Annonce mise à jour avec succès.");
+                        $flashMsg = "Annonce mise à jour avec succès.";
                     } else {
                         $stmt = db()->prepare("
                             INSERT INTO annonces (titre, contenu, categorie_id, epingle, statut, date_publication, admin_id, created_at) 
                             VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
                         ");
                         $stmt->execute([$titre, $contenu, $categorieId, $epingle, $statut, $datePub, $adminId]);
+                        $targetAnnonceId = (int)db()->lastInsertId();
                         log_admin_action($adminId, 'Publication annonce', ['titre' => $titre]);
-                        set_flash('success', "Nouvelle annonce publiée avec succès.");
+                        $flashMsg = "Nouvelle annonce publiée avec succès.";
                     }
+
+                    // Diffusion SMS automatique en arrière-plan si publiée et passerelle active
+                    if ($statut === 'publie' && $sendSms && $smsConfig['enabled']) {
+                        $queuedSms = queue_annonce_sms($targetAnnonceId, $titre, $contenu);
+                        if ($queuedSms > 0) {
+                            trigger_sms_background_worker();
+                            $flashMsg .= " 📲 Diffusion SMS lancée en arrière-plan pour {$queuedSms} membre(s).";
+                        }
+                    }
+
+                    set_flash('success', $flashMsg);
                     header('Location: ' . ADMIN_URL . '/annonces.php');
                     exit;
                 } catch (Exception $e) {
@@ -94,9 +116,12 @@ if ($action === 'edit' && $editId > 0) {
 // Catégories
 $categories = db()->query("SELECT id, nom FROM categories WHERE type = 'annonce' OR type = 'notification' ORDER BY nom ASC")->fetchAll();
 
-// Liste des annonces
+// Liste des annonces avec statistiques d'envoi SMS
 $annoncesList = db()->query("
-    SELECT a.*, c.nom as categorie_nom, c.couleur as categorie_couleur, adm.nom as auteur_nom 
+    SELECT a.*, c.nom as categorie_nom, c.couleur as categorie_couleur, adm.nom as auteur_nom,
+           (SELECT COUNT(*) FROM sms_queue q WHERE q.annonce_id = a.id) as sms_total,
+           (SELECT COUNT(*) FROM sms_queue q WHERE q.annonce_id = a.id AND q.statut = 'envoye') as sms_envoye,
+           (SELECT COUNT(*) FROM sms_queue q WHERE q.annonce_id = a.id AND q.statut IN ('en_attente', 'en_cours')) as sms_attente
     FROM annonces a 
     LEFT JOIN categories c ON a.categorie_id = c.id 
     LEFT JOIN admins adm ON a.admin_id = adm.id 
@@ -177,13 +202,44 @@ include __DIR__ . '/../templates/admin_header.php';
                           placeholder="Rédigez ici le détail de l'annonce paroissiale..."><?= e($annonceData['contenu'] ?? '') ?></textarea>
             </div>
 
-            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 2rem;">
+            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 1.25rem;">
                 <input type="checkbox" id="epingle" name="epingle" value="1" 
                        <?= (!empty($annonceData['epingle'])) ? 'checked' : '' ?> 
                        style="width: 18px; height: 18px; accent-color: var(--gold-primary);">
                 <label for="epingle" style="cursor: pointer; font-size: 0.95rem;">
                     📌 <strong>Épingler cette annonce</strong> en haut de page sur le site public
                 </label>
+            </div>
+
+            <!-- Option Passerelle SMS Automatique en arrière-plan -->
+            <div style="background: rgba(217, 119, 6, 0.08); border: 1px solid rgba(217, 119, 6, 0.35); border-radius: var(--radius-md); padding: 1rem 1.25rem; margin-bottom: 2rem;">
+                <?php if ($smsConfig['enabled']): ?>
+                    <?php $autoCheckSms = ($action === 'create' && $smsConfig['auto_annonces']); ?>
+                    <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; margin: 0;">
+                        <input type="checkbox" id="send_sms" name="send_sms" value="1"
+                               <?= $autoCheckSms ? 'checked' : '' ?>
+                               style="width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gold-primary);">
+                        <div>
+                            <span style="font-size: 0.95rem; font-weight: 700; color: var(--gold-primary);">
+                                📲 Envoyer automatiquement par SMS à tous les membres (<?= $membresSmsCount ?> numéro<?= $membresSmsCount > 1 ? 's' : '' ?>)
+                            </span>
+                            <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
+                                Diffusion en arrière-plan via <strong><?= e($smsConfig['provider']) ?></strong> uniquement si le statut est « Publié immédiatement ».
+                            </div>
+                        </div>
+                    </label>
+                <?php else: ?>
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+                        <span style="font-size: 0.88rem; color: var(--text-secondary);">
+                            📲 <strong>Passerelle SMS désactivée :</strong> aucun SMS ne sera envoyé automatiquement.
+                        </span>
+                        <?php if (has_role(ROLE_RESPONSABLE)): ?>
+                            <a href="<?= ADMIN_URL ?>/sms_gateway.php" class="btn btn-outline btn-sm">
+                                ⚙️ Configurer la passerelle SMS
+                            </a>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
             </div>
 
             <div style="display: flex; gap: 10px;">
@@ -238,6 +294,12 @@ include __DIR__ . '/../templates/admin_header.php';
                                     <span class="badge <?= $a['statut'] === 'publie' ? 'badge-success' : ($a['statut'] === 'brouillon' ? 'badge-warning' : 'badge-outline') ?>">
                                         <?= ucfirst(e($a['statut'])) ?>
                                     </span>
+                                    <?php if ((int)($a['sms_total'] ?? 0) > 0): ?>
+                                        <div style="margin-top: 4px; font-size: 0.72rem; color: var(--text-secondary);">
+                                            📲 SMS : <?= (int)$a['sms_envoye'] ?>/<?= (int)$a['sms_total'] ?>
+                                            <?= (int)$a['sms_attente'] > 0 ? ' (⏳ ' . (int)$a['sms_attente'] . ')' : '' ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td style="text-align: right;">
                                     <div style="display: inline-flex; gap: 6px;">
