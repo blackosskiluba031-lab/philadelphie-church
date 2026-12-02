@@ -64,6 +64,7 @@ function get_sms_config(): array {
         'api_url'      => get_param('sms_api_url', ''),
         'api_user'     => get_param('sms_api_user', ''),
         'api_key'      => get_param('sms_api_key', ''),
+        'sim_number'   => (int)get_param('sms_sim_number', '0'),
         'worker_secret'=> $secret,
     ];
 }
@@ -347,6 +348,40 @@ function send_single_sms(string $to, string $message, array $cfg): array {
         ];
     }
 
+    if ($provider === 'smsgate') {
+        $username = trim((string)($cfg['api_user'] ?? ''));
+        $password = trim((string)($cfg['api_key'] ?? ''));
+        if ($username === '' || $password === '') {
+            return ['success' => false, 'response' => 'Identifiants SMSGate manquants (Username ou Password Cloud Server).'];
+        }
+
+        $endpoint = trim((string)($cfg['api_url'] ?? ''));
+        if ($endpoint === '') {
+            $endpoint = 'https://api.sms-gate.app/3rdparty/v1/message';
+        } elseif (!preg_match('#/(message|messages)$#i', $endpoint)) {
+            $endpoint = rtrim($endpoint, '/') . '/3rdparty/v1/message';
+        }
+
+        $payload = [
+            'textMessage' => ['text' => $message],
+            'phoneNumbers' => [$to],
+            'withDeliveryReport' => true,
+        ];
+        if (!empty($cfg['sim_number']) && in_array((int)$cfg['sim_number'], [1, 2], true)) {
+            $payload['simNumber'] = (int)$cfg['sim_number'];
+        }
+
+        $res = sms_http_post($endpoint, $payload, [
+            'Accept: application/json',
+            'Content-Type: application/json',
+        ], $username . ':' . $password);
+
+        return [
+            'success'  => $res['ok'],
+            'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
+        ];
+    }
+
     if ($provider === 'webhook') {
         $url = trim((string)($cfg['api_url'] ?? ''));
         if ($url === '') {
@@ -434,6 +469,11 @@ function process_sms_queue(int $batchSize = 50): array {
         } else {
             $stmtDone->execute(['echoue', $result['response'], null, $id]);
             $stats['failed']++;
+        }
+
+        // Petite pause pour ménager la carte SIM / API en envoi de masse
+        if (($cfg['provider'] ?? '') === 'smsgate' && $stats['processed'] < count($ids)) {
+            usleep(350000);
         }
     }
 

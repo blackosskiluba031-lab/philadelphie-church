@@ -33,10 +33,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $apiUrl       = trim($_POST['sms_api_url'] ?? '');
             $apiUser      = trim($_POST['sms_api_user'] ?? '');
             $apiKey       = trim($_POST['sms_api_key'] ?? '');
+            $simNumber    = (int)($_POST['sms_sim_number'] ?? 0);
 
-            $allowedProviders = ['simulation', 'africastalking', 'twilio', 'webhook'];
+            $allowedProviders = ['simulation', 'smsgate', 'africastalking', 'twilio', 'webhook'];
             if (!in_array($provider, $allowedProviders, true)) {
                 $provider = 'simulation';
+            }
+            if (!in_array($simNumber, [0, 1, 2], true)) {
+                $simNumber = 0;
             }
 
             set_param('sms_enabled', $enabled, 'Activation passerelle SMS');
@@ -46,6 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_param('sms_default_country_code', $countryCode ?: '+243', 'Indicatif pays par défaut (RDC +243)');
             set_param('sms_api_url', $apiUrl, 'URL Endpoint Webhook / Passerelle Android');
             set_param('sms_api_user', $apiUser, 'Identifiant / Username / Account SID');
+            set_param('sms_sim_number', (string)$simNumber, 'Emplacement SIM (0=Auto, 1=SIM1, 2=SIM2)');
 
             // Ne remplace la clé que si renseignée (ou si bouton vider)
             if ($apiKey !== '') {
@@ -241,10 +246,11 @@ include __DIR__ . '/../templates/admin_header.php';
                 <div class="form-group">
                     <label for="sms_provider" class="form-label">Fournisseur SMS *</label>
                     <select id="sms_provider" name="sms_provider" class="form-control" onchange="toggleProviderFields()">
+                        <option value="smsgate" <?= $cfg['provider'] === 'smsgate' ? 'selected' : '' ?>>📱 SMSGate Android (Cloud Server / Téléphone)</option>
                         <option value="simulation" <?= $cfg['provider'] === 'simulation' ? 'selected' : '' ?>>🧪 Simulation / Journal (Test sans crédit)</option>
                         <option value="africastalking" <?= $cfg['provider'] === 'africastalking' ? 'selected' : '' ?>>🌍 Africa's Talking (RDC / Afrique)</option>
                         <option value="twilio" <?= $cfg['provider'] === 'twilio' ? 'selected' : '' ?>>☁️ Twilio SMS</option>
-                        <option value="webhook" <?= $cfg['provider'] === 'webhook' ? 'selected' : '' ?>>📱 Passerelle HTTP / Android SMS Gateway</option>
+                        <option value="webhook" <?= $cfg['provider'] === 'webhook' ? 'selected' : '' ?>>🔗 Passerelle HTTP générique (Webhook)</option>
                     </select>
                 </div>
 
@@ -270,17 +276,34 @@ include __DIR__ . '/../templates/admin_header.php';
                 </div>
             </div>
 
+            <!-- Aide dédiée SMSGate Cloud Server -->
+            <div id="smsgate_help" style="display: none; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: var(--radius-md); padding: 0.9rem 1.1rem; margin-bottom: 1.25rem; font-size: 0.85rem; line-height: 1.55;">
+                <strong style="color: var(--color-success);">📱 Configuration SMSGate (sur votre téléphone Android) :</strong><br>
+                1. Dans l'appli SMSGate, activez l'interrupteur <strong>« Cloud server »</strong> (pas besoin du même Wi-Fi, marche en 4G partout !).<br>
+                2. Copiez le <strong>Username</strong> et le <strong>Password</strong> affichés sous <em>Cloud server</em> ci-dessous.<br>
+                3. Laissez l'URL vide (utilise <code>https://api.sms-gate.app/3rdparty/v1/message</code> par défaut) et choisissez la carte SIM chargée en SMS (SIM 1 ou SIM 2).
+            </div>
+
+            <div class="form-group" id="field_sim_number" style="display: none;">
+                <label for="sms_sim_number" class="form-label">Carte SIM utilisée sur le téléphone (Double SIM)</label>
+                <select id="sms_sim_number" name="sms_sim_number" class="form-control">
+                    <option value="0" <?= (int)($cfg['sim_number'] ?? 0) === 0 ? 'selected' : '' ?>>Automatique (SIM par défaut du téléphone)</option>
+                    <option value="1" <?= (int)($cfg['sim_number'] ?? 0) === 1 ? 'selected' : '' ?>>SIM 1</option>
+                    <option value="2" <?= (int)($cfg['sim_number'] ?? 0) === 2 ? 'selected' : '' ?>>SIM 2</option>
+                </select>
+            </div>
+
             <div class="form-group" id="field_api_url">
-                <label for="sms_api_url" class="form-label">URL de la Passerelle HTTP / Webhook</label>
+                <label for="sms_api_url" class="form-label" id="label_api_url">URL de la Passerelle HTTP / Webhook</label>
                 <input type="url" id="sms_api_url" name="sms_api_url" class="form-control"
-                       value="<?= e($cfg['api_url']) ?>" placeholder="https://api.mon-gateway-sms.com/send">
-                <small style="color: var(--text-muted);">Reçoit en POST JSON : <code>{"to":"+243...", "message":"...", "sender":"..."}</code></small>
+                       value="<?= e($cfg['api_url']) ?>" placeholder="https://api.sms-gate.app/3rdparty/v1/message">
+                <small id="hint_api_url" style="color: var(--text-muted);">Reçoit en POST JSON : <code>{"to":"+243...", "message":"...", "sender":"..."}</code></small>
             </div>
 
             <div class="form-group" id="field_api_key">
-                <label for="sms_api_key" class="form-label">Clé API / Auth Token / Secret</label>
+                <label for="sms_api_key" class="form-label" id="label_api_key">Clé API / Auth Token / Secret</label>
                 <input type="password" id="sms_api_key" name="sms_api_key" class="form-control"
-                       placeholder="<?= !empty($cfg['api_key']) ? '•••••••••••• (Laisser vide pour conserver la clé actuelle)' : 'Collez votre clé secrète API ici...' ?>">
+                       placeholder="<?= !empty($cfg['api_key']) ? '•••••••••••• (Laisser vide pour conserver la clé actuelle)' : 'Collez votre clé secrète / Password ici...' ?>">
             </div>
 
             <button type="submit" class="btn btn-primary btn-lg">
@@ -403,12 +426,33 @@ function toggleProviderFields() {
     const urlField = document.getElementById('field_api_url');
     const userField = document.getElementById('field_api_user');
     const keyField = document.getElementById('field_api_key');
+    const simField = document.getElementById('field_sim_number');
+    const smsgateHelp = document.getElementById('smsgate_help');
     const userLabel = document.getElementById('label_api_user');
+    const keyLabel = document.getElementById('label_api_key');
+    const urlLabel = document.getElementById('label_api_url');
+    const urlHint = document.getElementById('hint_api_url');
+
+    simField.style.display = 'none';
+    smsgateHelp.style.display = 'none';
+    urlLabel.textContent = 'URL de la Passerelle HTTP / Webhook';
+    keyLabel.textContent = 'Clé API / Auth Token / Secret';
+    urlHint.innerHTML = 'Reçoit en POST JSON : <code>{"to":"+243...", "message":"...", "sender":"..."}</code>';
 
     if (provider === 'simulation') {
         urlField.style.display = 'none';
         userField.style.display = 'none';
         keyField.style.display = 'none';
+    } else if (provider === 'smsgate') {
+        smsgateHelp.style.display = 'block';
+        simField.style.display = 'block';
+        urlField.style.display = 'block';
+        userField.style.display = 'block';
+        keyField.style.display = 'block';
+        userLabel.textContent = 'Username SMSGate (Cloud Server) *';
+        keyLabel.textContent = 'Password SMSGate (Cloud Server) *';
+        urlLabel.textContent = 'URL API SMSGate (laisser vide = Cloud officiel)';
+        urlHint.textContent = 'Par défaut : https://api.sms-gate.app/3rdparty/v1/message';
     } else if (provider === 'webhook') {
         urlField.style.display = 'block';
         userField.style.display = 'block';
