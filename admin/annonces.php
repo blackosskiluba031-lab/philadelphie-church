@@ -14,10 +14,7 @@ require_role([ROLE_MEDIA, ROLE_RESPONSABLE, ROLE_DEVELOPPEUR]);
 
 ensure_sms_tables();
 $smsConfig = get_sms_config();
-$membresSmsCount = (int)db()->query("
-    SELECT COUNT(*) FROM fideles 
-    WHERE statut = 'actif' AND recoit_notifications = 1 AND telephone IS NOT NULL AND TRIM(telephone) <> ''
-")->fetchColumn();
+$membresSmsCount = count(get_all_sms_recipients($smsConfig['country_code']));
 
 $adminHeaderTitle = 'Gestion des Annonces';
 $pageTitle = 'Annonces';
@@ -221,10 +218,10 @@ include __DIR__ . '/../templates/admin_header.php';
                                style="width: 18px; height: 18px; margin-top: 2px; accent-color: var(--gold-primary);">
                         <div>
                             <span style="font-size: 0.95rem; font-weight: 700; color: var(--gold-primary);">
-                                📲 Envoyer automatiquement par SMS à tous les membres (<?= $membresSmsCount ?> numéro<?= $membresSmsCount > 1 ? 's' : '' ?>)
+                                📲 Envoyer automatiquement par SMS à toutes les personnes avec numéro (<?= $membresSmsCount ?> numéro<?= $membresSmsCount > 1 ? 's' : '' ?>)
                             </span>
                             <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 3px;">
-                                Diffusion en arrière-plan via <strong><?= e($smsConfig['provider']) ?></strong> uniquement si le statut est « Publié immédiatement ».
+                                Inclut tous les membres (actifs ou non) et contacts enregistrés • Diffusion en arrière-plan via <strong><?= e($smsConfig['provider']) ?></strong>.
                             </div>
                         </div>
                     </label>

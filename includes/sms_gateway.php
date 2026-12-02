@@ -127,7 +127,55 @@ function build_annonce_sms_text(string $titre, string $contenu, string $senderLa
 }
 
 /**
- * Met en file d'attente les SMS pour tous les membres actifs éligibles
+ * Récupère TOUTES les personnes distinctes ayant un numéro de téléphone
+ * dans la base de données (fidèles actifs ou non, demandes de prière, entraide, dons, messages pasteur)
+ */
+function get_all_sms_recipients(string $defaultCountryCode = '+243'): array {
+    $pdo = db();
+    $rows = [];
+
+    $queries = [
+        "SELECT id AS fidele_id, TRIM(CONCAT(COALESCE(prenom, ''), ' ', COALESCE(nom, ''))) AS nom_complet, telephone FROM fideles WHERE telephone IS NOT NULL AND TRIM(telephone) <> ''",
+        "SELECT fidele_id, nom_demandeur AS nom_complet, telephone FROM demandes_priere WHERE telephone IS NOT NULL AND TRIM(telephone) <> ''",
+        "SELECT fidele_id, nom_demandeur AS nom_complet, telephone FROM besoins_entraide WHERE telephone IS NOT NULL AND TRIM(telephone) <> ''",
+        "SELECT fidele_id, nom_donateur AS nom_complet, telephone FROM dons WHERE telephone IS NOT NULL AND TRIM(telephone) <> ''",
+        "SELECT fidele_id, nom_expediteur AS nom_complet, telephone FROM messages_pasteur WHERE telephone IS NOT NULL AND TRIM(telephone) <> ''",
+    ];
+
+    foreach ($queries as $sql) {
+        try {
+            $fetched = $pdo->query($sql)->fetchAll();
+            foreach ($fetched as $r) {
+                $rows[] = $r;
+            }
+        } catch (Exception $e) {
+            error_log('Erreur lecture destinataires SMS: ' . $e->getMessage());
+        }
+    }
+
+    $seenPhones = [];
+    $recipients = [];
+
+    foreach ($rows as $r) {
+        $normalized = normalize_phone_e164((string)$r['telephone'], $defaultCountryCode);
+        if ($normalized === '' || isset($seenPhones[$normalized])) {
+            continue;
+        }
+        $seenPhones[$normalized] = true;
+        $name = trim((string)($r['nom_complet'] ?? ''));
+
+        $recipients[] = [
+            'fidele_id' => !empty($r['fidele_id']) ? (int)$r['fidele_id'] : null,
+            'nom'       => $name !== '' ? $name : 'Membre / Contact',
+            'telephone' => $normalized,
+        ];
+    }
+
+    return $recipients;
+}
+
+/**
+ * Met en file d'attente les SMS pour toutes les personnes ayant un numéro en base (actifs ou non)
  * Retourne le nombre de SMS ajoutés à la file
  */
 function queue_annonce_sms(int $annonceId, string $titre, string $contenu): int {
@@ -141,17 +189,8 @@ function queue_annonce_sms(int $annonceId, string $titre, string $contenu): int 
     $senderName = !empty($cfg['sender_id']) ? $cfg['sender_id'] : ($church['nom'] ?? 'Philadelphie Church');
     $smsText = build_annonce_sms_text($titre, $contenu, $senderName);
 
-    $stmtFideles = db()->query("
-        SELECT id, nom, prenom, telephone 
-        FROM fideles 
-        WHERE statut = 'actif' 
-          AND recoit_notifications = 1 
-          AND telephone IS NOT NULL 
-          AND TRIM(telephone) <> ''
-    ");
-    $fideles = $stmtFideles->fetchAll();
-
-    if (empty($fideles)) {
+    $recipients = get_all_sms_recipients($cfg['country_code']);
+    if (empty($recipients)) {
         return 0;
     }
 
@@ -160,22 +199,13 @@ function queue_annonce_sms(int $annonceId, string $titre, string $contenu): int 
         VALUES (?, ?, ?, ?, ?, ?, 'en_attente', NOW())
     ");
 
-    $seenPhones = [];
     $queuedCount = 0;
-
-    foreach ($fideles as $f) {
-        $normalized = normalize_phone_e164((string)$f['telephone'], $cfg['country_code']);
-        if ($normalized === '' || isset($seenPhones[$normalized])) {
-            continue;
-        }
-        $seenPhones[$normalized] = true;
-
-        $fullName = trim(($f['prenom'] ?? '') . ' ' . ($f['nom'] ?? ''));
+    foreach ($recipients as $r) {
         $stmtInsert->execute([
             $annonceId > 0 ? $annonceId : null,
-            (int)$f['id'],
-            $fullName ?: 'Membre',
-            $normalized,
+            $r['fidele_id'],
+            $r['nom'],
+            $r['telephone'],
             $smsText,
             $cfg['provider'],
         ]);
@@ -234,8 +264,8 @@ function sms_http_post(string $url, $body, array $headers = [], ?string $basicAu
             CURLOPT_POST           => true,
             CURLOPT_POSTFIELDS     => $payload,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 12,
-            CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_TIMEOUT        => 25,
+            CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_HTTPHEADER     => $headers,
         ]);
         if ($basicAuth !== null) {
@@ -262,7 +292,7 @@ function sms_http_post(string $url, $body, array $headers = [], ?string $basicAu
             'method'        => 'POST',
             'header'        => implode("\r\n", $headers),
             'content'       => $payload,
-            'timeout'       => 12,
+            'timeout'       => 25,
             'ignore_errors' => true,
         ],
     ]);
@@ -439,44 +469,75 @@ function process_sms_queue(int $batchSize = 50): array {
         return $stats;
     }
 
-    $limit = max(1, min(200, $batchSize));
-    $stmtIds = $pdo->query("SELECT id FROM sms_queue WHERE statut = 'en_attente' ORDER BY id ASC LIMIT $limit");
-    $ids = $stmtIds->fetchAll(PDO::FETCH_COLUMN);
+    // Verrou exclusif pour éviter que 2 workers (CLI + HTTP) appellent SMSGate en parallèle
+    $lockAcquired = false;
+    try {
+        $lockAcquired = ((int)$pdo->query("SELECT GET_LOCK('eglise_sms_worker_lock', 2)")->fetchColumn()) === 1;
+    } catch (Exception $e) {
+        $lockAcquired = true;
+    }
 
-    $stmtClaim = $pdo->prepare("UPDATE sms_queue SET statut = 'en_cours', tentatives = tentatives + 1 WHERE id = ? AND statut = 'en_attente'");
-    $stmtSelect = $pdo->prepare("SELECT * FROM sms_queue WHERE id = ?");
-    $stmtDone = $pdo->prepare("UPDATE sms_queue SET statut = ?, reponse_api = ?, sent_at = ? WHERE id = ?");
+    if (!$lockAcquired) {
+        $stats['remaining'] = (int)$pdo->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'en_attente'")->fetchColumn();
+        return $stats;
+    }
 
-    foreach ($ids as $id) {
-        $id = (int)$id;
-        $stmtClaim->execute([$id]);
-        if ($stmtClaim->rowCount() !== 1) {
-            continue; // Déjà pris par un autre worker
+    try {
+        // Récupère les anciens jobs bloqués 'en_cours' depuis plus de 3 minutes (ex: crash worker)
+        $pdo->exec("UPDATE sms_queue SET statut = 'en_attente' WHERE statut = 'en_cours' AND created_at < DATE_SUB(NOW(), INTERVAL 3 MINUTE)");
+
+        $limit = max(1, min(200, $batchSize));
+        $stmtIds = $pdo->query("SELECT id FROM sms_queue WHERE statut = 'en_attente' ORDER BY id ASC LIMIT $limit");
+        $ids = $stmtIds->fetchAll(PDO::FETCH_COLUMN);
+
+        $stmtClaim = $pdo->prepare("UPDATE sms_queue SET statut = 'en_cours', tentatives = tentatives + 1 WHERE id = ? AND statut = 'en_attente'");
+        $stmtSelect = $pdo->prepare("SELECT * FROM sms_queue WHERE id = ?");
+        $stmtDone = $pdo->prepare("UPDATE sms_queue SET statut = ?, reponse_api = ?, sent_at = ? WHERE id = ?");
+
+        foreach ($ids as $id) {
+            $id = (int)$id;
+            $stmtClaim->execute([$id]);
+            if ($stmtClaim->rowCount() !== 1) {
+                continue;
+            }
+
+            $stmtSelect->execute([$id]);
+            $row = $stmtSelect->fetch();
+            if (!$row) {
+                continue;
+            }
+
+            $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
+            // 1 seul réessai automatique immédiat en cas d'erreur réseau transitoire
+            if (!$result['success'] && (int)$row['tentatives'] < 2) {
+                usleep(500000);
+                $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
+            }
+
+            $stats['processed']++;
+
+            if ($result['success']) {
+                $stmtDone->execute(['envoye', $result['response'], date('Y-m-d H:i:s'), $id]);
+                $stats['sent']++;
+            } else {
+                $stmtDone->execute(['echoue', $result['response'], null, $id]);
+                $stats['failed']++;
+            }
+
+            // Pause anti-saturation SIM / API entre chaque SMS
+            if (($cfg['provider'] ?? '') === 'smsgate' && $stats['processed'] < count($ids)) {
+                usleep(600000);
+            }
         }
 
-        $stmtSelect->execute([$id]);
-        $row = $stmtSelect->fetch();
-        if (!$row) {
-            continue;
-        }
-
-        $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
-        $stats['processed']++;
-
-        if ($result['success']) {
-            $stmtDone->execute(['envoye', $result['response'], date('Y-m-d H:i:s'), $id]);
-            $stats['sent']++;
-        } else {
-            $stmtDone->execute(['echoue', $result['response'], null, $id]);
-            $stats['failed']++;
-        }
-
-        // Petite pause pour ménager la carte SIM / API en envoi de masse
-        if (($cfg['provider'] ?? '') === 'smsgate' && $stats['processed'] < count($ids)) {
-            usleep(350000);
+        $stats['remaining'] = (int)$pdo->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'en_attente'")->fetchColumn();
+    } finally {
+        try {
+            $pdo->query("SELECT RELEASE_LOCK('eglise_sms_worker_lock')");
+        } catch (Exception $e) {
+            // Ignore
         }
     }
 
-    $stats['remaining'] = (int)$pdo->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'en_attente'")->fetchColumn();
     return $stats;
 }

@@ -126,10 +126,8 @@ $statsQueue = [
     'envoye'     => (int)db()->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'envoye'")->fetchColumn(),
     'echoue'     => (int)db()->query("SELECT COUNT(*) FROM sms_queue WHERE statut = 'echoue'")->fetchColumn(),
 ];
-$membresSmsCount = (int)db()->query("
-    SELECT COUNT(*) FROM fideles 
-    WHERE statut = 'actif' AND recoit_notifications = 1 AND telephone IS NOT NULL AND TRIM(telephone) <> ''
-")->fetchColumn();
+$allRecipients = get_all_sms_recipients($cfg['country_code']);
+$membresSmsCount = count($allRecipients);
 
 // Journal des 40 derniers SMS
 $smsLogs = db()->query("
@@ -173,9 +171,9 @@ include __DIR__ . '/../templates/admin_header.php';
 <!-- Cartes Statistiques -->
 <div class="grid grid-cols-4" style="margin-bottom: 2rem;">
     <div class="card" style="text-align: center;">
-        <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase;">Membres Joignables</div>
+        <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase;">Numéros Joignables</div>
         <div style="font-size: 2rem; font-weight: 800; color: var(--gold-primary); margin-top: 4px;"><?= $membresSmsCount ?></div>
-        <small style="color: var(--text-secondary);">Actifs avec téléphone</small>
+        <small style="color: var(--text-secondary);">Tous contacts (actifs ou non)</small>
     </div>
     <div class="card" style="text-align: center;">
         <div style="font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase;">En attente</div>
@@ -238,7 +236,7 @@ include __DIR__ . '/../templates/admin_header.php';
                 </label>
                 <label style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
                     <input type="checkbox" name="sms_auto_annonces" value="1" <?= $cfg['auto_annonces'] ? 'checked' : '' ?> style="width: 18px; height: 18px; accent-color: var(--gold-primary);">
-                    <span>Envoyer automatiquement un SMS en arrière-plan dès qu'une <strong>nouvelle annonce</strong> est publiée</span>
+                    <span>Envoyer automatiquement un SMS en arrière-plan à <strong>toutes les personnes ayant un numéro</strong> (actifs ou non) dès qu'une annonce est publiée</span>
                 </label>
             </div>
 
@@ -341,10 +339,26 @@ include __DIR__ . '/../templates/admin_header.php';
 
         <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border-color); font-size: 0.8rem; color: var(--text-muted); line-height: 1.5;">
             <strong>💡 Fonctionnement en arrière-plan :</strong><br>
-            Dès que le Pasteur publie une annonce, chaque membre actif avec téléphone est mis en file d'attente et un worker en arrière-plan expédie les SMS sans ralentir la page.
+            Dès que le Pasteur publie une annonce, toutes les personnes ayant un numéro dans la base (actifs ou non) sont mises en file d'attente et un worker en arrière-plan expédie les SMS.<br><br>
+            <strong>⚠️ Astuce si « Envoyé » s'affiche sans réception :</strong><br>
+            Vérifiez l'onglet <em>MESSAGES</em> dans l'appli SMSGate sur votre téléphone : les numéros fictifs de démonstration (<code>+336...</code>) ou mal formatés sont acceptés par le serveur Cloud puis bloqués par votre carte SIM.
         </div>
     </div>
 </div>
+
+<!-- Aperçu des destinataires trouvés dans toute la base -->
+<details class="card" style="margin-bottom: 2rem;">
+    <summary style="cursor: pointer; font-weight: 700; color: var(--gold-primary); font-size: 0.95rem;">
+        👥 Voir la liste des <?= $membresSmsCount ?> numéro(s) ciblé(s) dans la base (actifs ou non)
+    </summary>
+    <div style="margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 8px;">
+        <?php foreach ($allRecipients as $rec): ?>
+            <span class="badge badge-outline" style="font-size: 0.78rem; padding: 5px 10px;">
+                <?= e($rec['nom']) ?> : <strong><?= e($rec['telephone']) ?></strong>
+            </span>
+        <?php endforeach; ?>
+    </div>
+</details>
 
 <!-- Journal des SMS -->
 <div class="card">

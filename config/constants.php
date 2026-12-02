@@ -47,11 +47,11 @@ define('ADMIN_URL', BASE_URL . '/admin');
 // Rôles utilisateurs — hiérarchie : developpeur > responsable > media > secretaire
 define('ROLE_DEVELOPPEUR', 'developpeur');
 define('ROLE_RESPONSABLE', 'responsable');
-define('ROLE_MEDIA',       'media');       // Équipe Média : annonces, vidéos, prestations chorales
-define('ROLE_SECRETAIRE',  'secretaire');
+define('ROLE_MEDIA', 'media');       // Équipe Média : annonces, vidéos, prestations chorales
+define('ROLE_SECRETAIRE', 'secretaire');
 
-// Sécurité des sessions
-if (session_status() === PHP_SESSION_NONE) {
+// Sécurité des sessions (uniquement en mode Web, pas en CLI)
+if (php_sapi_name() !== 'cli' && session_status() === PHP_SESSION_NONE) {
     ini_set('session.cookie_httponly', '1');
     ini_set('session.use_only_cookies', '1');
     ini_set('session.cookie_samesite', 'Lax');
