@@ -8,12 +8,13 @@ $isPage = function ($pattern) use ($currentUri) {
 };
 
 $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts() : [
-    'annonces'     => 0,
+    'annonces' => 0,
     'publications' => 0,
-    'videos'       => 0,
-    'evenements'   => 0,
-    'has_live'     => false,
-    'total'        => 0,
+    'videos' => 0,
+    'evenements' => 0,
+    'pasteur' => 0,
+    'has_live' => false,
+    'total' => 0,
 ];
 ?>
 <header class="church-header blur-nav">
@@ -37,7 +38,7 @@ $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts
             <ul class="nav-desktop-menu">
                 <li>
                     <a href="<?= BASE_URL ?>/"
-                       class="nav-item-link <?= ($currentUri === '/' || str_ends_with($currentUri, 'index.php')) ? 'active' : '' ?>">
+                        class="nav-item-link <?= ($currentUri === '/' || str_ends_with($currentUri, 'index.php')) ? 'active' : '' ?>">
                         Accueil
                     </a>
                 </li>
@@ -45,7 +46,8 @@ $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts
                     <a href="<?= BASE_URL ?>/communaute.php" class="nav-item-link <?= $isPage('communaute') ?>">
                         Publications
                         <?php if ($unread['publications'] > 0): ?>
-                            <span class="nav-unread-badge" title="<?= $unread['publications'] ?> nouvelle(s) publication(s) non lue(s)">
+                            <span class="nav-unread-badge"
+                                title="<?= $unread['publications'] ?> nouvelle(s) publication(s) non lue(s)">
                                 <?= $unread['publications'] > 99 ? '99+' : $unread['publications'] ?>
                             </span>
                         <?php endif; ?>
@@ -84,8 +86,18 @@ $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts
                     </a>
                 </li>
                 <li><a href="<?= BASE_URL ?>/priere.php" class="nav-item-link <?= $isPage('priere') ?>">Prières</a></li>
-                <li><a href="<?= BASE_URL ?>/entraide.php" class="nav-item-link <?= $isPage('entraide') ?>">Entraide</a></li>
-                <li><a href="<?= BASE_URL ?>/pasteur.php" class="nav-item-link <?= $isPage('pasteur') ?>">Au Pasteur</a></li>
+                <li><a href="<?= BASE_URL ?>/entraide.php" class="nav-item-link <?= $isPage('entraide') ?>">Entraide</a>
+                </li>
+                <li>
+                    <a href="<?= BASE_URL ?>/pasteur.php" class="nav-item-link <?= $isPage('pasteur') ?>">
+                        Au Pasteur
+                        <?php if (!empty($unread['pasteur'])): ?>
+                            <span class="nav-live-badge" title="<?= (int)$unread['pasteur'] ?> réponse(s) du Pasteur">
+                                <?= (int)$unread['pasteur'] ?>
+                            </span>
+                        <?php endif; ?>
+                    </a>
+                </li>
                 <li><a href="<?= BASE_URL ?>/don.php" class="nav-item-link <?= $isPage('don') ?>">Dons</a></li>
             </ul>
         </nav>
@@ -134,14 +146,16 @@ $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts
         style="position: absolute; top: 1.25rem; right: 1.5rem; background: none; border: none; color: var(--text-main); font-size: 2.2rem; cursor: pointer; line-height: 1;">&times;</button>
 
     <div style="margin-bottom: 1.25rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--glass-border);">
-        <span style="font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent-amber);">
+        <span
+            style="font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--accent-amber);">
             Menu Philadelphie Church
         </span>
     </div>
 
     <ul class="mobile-nav-list">
         <li>
-            <a href="<?= BASE_URL ?>/" class="mobile-nav-link <?= ($currentUri === '/' || str_ends_with($currentUri, 'index.php')) ? 'active' : '' ?>">
+            <a href="<?= BASE_URL ?>/"
+                class="mobile-nav-link <?= ($currentUri === '/' || str_ends_with($currentUri, 'index.php')) ? 'active' : '' ?>">
                 <span>🏠 Accueil</span>
             </a>
         </li>
@@ -187,13 +201,26 @@ $unread = function_exists('get_public_unread_counts') ? get_public_unread_counts
                 <?php endif; ?>
             </a>
         </li>
-        <li><a href="<?= BASE_URL ?>/priere.php" class="mobile-nav-link <?= $isPage('priere') ?>"><span>🙏 Demandes de Prière</span></a></li>
-        <li><a href="<?= BASE_URL ?>/entraide.php" class="mobile-nav-link <?= $isPage('entraide') ?>"><span>🤝 Entraide &amp; Social</span></a></li>
-        <li><a href="<?= BASE_URL ?>/pasteur.php" class="mobile-nav-link <?= $isPage('pasteur') ?>"><span>✉️ Parler au Pasteur</span></a></li>
-        <li><a href="<?= BASE_URL ?>/don.php" class="mobile-nav-link <?= $isPage('don') ?>"><span>💛 Faire un Don</span></a></li>
+        <li><a href="<?= BASE_URL ?>/priere.php" class="mobile-nav-link <?= $isPage('priere') ?>"><span>🙏 Demandes de
+                    Prière</span></a></li>
+        <li><a href="<?= BASE_URL ?>/entraide.php" class="mobile-nav-link <?= $isPage('entraide') ?>"><span>🤝 Entraide
+                    &amp; Social</span></a></li>
+        <li>
+            <a href="<?= BASE_URL ?>/pasteur.php" class="mobile-nav-link <?= $isPage('pasteur') ?>">
+                <span>✉️ Parler au Pasteur</span>
+                <?php if (!empty($unread['pasteur'])): ?>
+                    <span class="mobile-nav-badge mobile-nav-badge-live">
+                        <?= (int)$unread['pasteur'] ?> réponse<?= (int)$unread['pasteur'] > 1 ? 's' : '' ?>
+                    </span>
+                <?php endif; ?>
+            </a>
+        </li>
+        <li><a href="<?= BASE_URL ?>/don.php" class="mobile-nav-link <?= $isPage('don') ?>"><span>💛 Faire un
+                    Don</span></a></li>
 
         <?php if (function_exists('is_logged_in') && is_logged_in()): ?>
-            <li style="border-top: 1px solid var(--glass-border); padding-top: 1rem; margin-top: 0.5rem; display: flex; flex-direction: column; gap: 10px;">
+            <li
+                style="border-top: 1px solid var(--glass-border); padding-top: 1rem; margin-top: 0.5rem; display: flex; flex-direction: column; gap: 10px;">
                 <a href="<?= ADMIN_URL ?>/index.php" class="mobile-nav-link" style="color: var(--accent-amber);">
                     <span>👑 Tableau de bord Staff (<?= e(current_user()['username'] ?? 'Connecté') ?>)</span>
                 </a>

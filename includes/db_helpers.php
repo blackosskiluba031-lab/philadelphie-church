@@ -214,6 +214,7 @@ function get_public_unread_counts(): array {
         'publications' => 0,
         'videos'       => 0,
         'evenements'   => 0,
+        'pasteur'      => 0,
         'has_live'     => false,
         'total'        => 0,
     ];
@@ -254,7 +255,14 @@ function get_public_unread_counts(): array {
         $stmtE->execute([$seenEvenements]);
         $counts['evenements'] = (int)$stmtE->fetchColumn();
 
-        $counts['total'] = $counts['annonces'] + $counts['publications'] + $counts['videos'] + $counts['evenements'] + ($counts['has_live'] && $counts['videos'] === 0 ? 1 : 0);
+        if (!function_exists('get_visitor_pasteur_unread_count') && file_exists(__DIR__ . '/pasteur_chat.php')) {
+            require_once __DIR__ . '/pasteur_chat.php';
+        }
+        if (function_exists('get_visitor_pasteur_unread_count')) {
+            $counts['pasteur'] = get_visitor_pasteur_unread_count();
+        }
+
+        $counts['total'] = $counts['annonces'] + $counts['publications'] + $counts['videos'] + $counts['evenements'] + $counts['pasteur'] + ($counts['has_live'] && $counts['videos'] === 0 ? 1 : 0);
     } catch (Exception $e) {
         error_log('Erreur get_public_unread_counts: ' . $e->getMessage());
     }
