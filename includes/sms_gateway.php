@@ -131,6 +131,9 @@ function build_annonce_sms_text(string $titre, string $contenu, string $senderLa
  * dans la base de données (fidèles actifs ou non, demandes de prière, entraide, dons, messages pasteur)
  */
 function get_all_sms_recipients(string $defaultCountryCode = '+243'): array {
+    if (function_exists('cleanup_demo_seed_contacts')) {
+        cleanup_demo_seed_contacts();
+    }
     $pdo = db();
     $rows = [];
 
@@ -310,6 +313,44 @@ function sms_http_post(string $url, $body, array $headers = [], ?string $basicAu
 }
 
 /**
+ * Envoie un lot de SMS (ou un SMS unique) via SMSGate Cloud/Local en Haute Priorité (priority=100)
+ */
+function send_smsgate_batch(array $phones, string $message, array $cfg): array {
+    $username = trim((string)($cfg['api_user'] ?? ''));
+    $password = trim((string)($cfg['api_key'] ?? ''));
+    if ($username === '' || $password === '') {
+        return ['success' => false, 'response' => 'Identifiants SMSGate manquants (Username ou Password Cloud Server).'];
+    }
+
+    $endpoint = trim((string)($cfg['api_url'] ?? ''));
+    if ($endpoint === '') {
+        $endpoint = 'https://api.sms-gate.app/3rdparty/v1/message';
+    } elseif (!preg_match('#/(message|messages)$#i', $endpoint)) {
+        $endpoint = rtrim($endpoint, '/') . '/3rdparty/v1/message';
+    }
+
+    $payload = [
+        'textMessage'        => ['text' => $message],
+        'phoneNumbers'       => array_values($phones),
+        'priority'           => 100, // Haute priorité : contourne les délais de file
+        'withDeliveryReport' => false,
+    ];
+    if (!empty($cfg['sim_number']) && in_array((int)$cfg['sim_number'], [1, 2], true)) {
+        $payload['simNumber'] = (int)$cfg['sim_number'];
+    }
+
+    $res = sms_http_post($endpoint, $payload, [
+        'Accept: application/json',
+        'Content-Type: application/json',
+    ], $username . ':' . $password);
+
+    return [
+        'success'  => $res['ok'],
+        'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
+    ];
+}
+
+/**
  * Envoie un SMS unique via le fournisseur configuré
  */
 function send_single_sms(string $to, string $message, array $cfg): array {
@@ -379,37 +420,7 @@ function send_single_sms(string $to, string $message, array $cfg): array {
     }
 
     if ($provider === 'smsgate') {
-        $username = trim((string)($cfg['api_user'] ?? ''));
-        $password = trim((string)($cfg['api_key'] ?? ''));
-        if ($username === '' || $password === '') {
-            return ['success' => false, 'response' => 'Identifiants SMSGate manquants (Username ou Password Cloud Server).'];
-        }
-
-        $endpoint = trim((string)($cfg['api_url'] ?? ''));
-        if ($endpoint === '') {
-            $endpoint = 'https://api.sms-gate.app/3rdparty/v1/message';
-        } elseif (!preg_match('#/(message|messages)$#i', $endpoint)) {
-            $endpoint = rtrim($endpoint, '/') . '/3rdparty/v1/message';
-        }
-
-        $payload = [
-            'textMessage' => ['text' => $message],
-            'phoneNumbers' => [$to],
-            'withDeliveryReport' => true,
-        ];
-        if (!empty($cfg['sim_number']) && in_array((int)$cfg['sim_number'], [1, 2], true)) {
-            $payload['simNumber'] = (int)$cfg['sim_number'];
-        }
-
-        $res = sms_http_post($endpoint, $payload, [
-            'Accept: application/json',
-            'Content-Type: application/json',
-        ], $username . ':' . $password);
-
-        return [
-            'success'  => $res['ok'],
-            'response' => 'HTTP ' . $res['status'] . ' : ' . mb_substr($res['body'], 0, 300),
-        ];
+        return send_smsgate_batch([$to], $message, $cfg);
     }
 
     if ($provider === 'webhook') {
@@ -494,39 +505,69 @@ function process_sms_queue(int $batchSize = 50): array {
         $stmtSelect = $pdo->prepare("SELECT * FROM sms_queue WHERE id = ?");
         $stmtDone = $pdo->prepare("UPDATE sms_queue SET statut = ?, reponse_api = ?, sent_at = ? WHERE id = ?");
 
+        $claimedRows = [];
         foreach ($ids as $id) {
             $id = (int)$id;
             $stmtClaim->execute([$id]);
             if ($stmtClaim->rowCount() !== 1) {
                 continue;
             }
-
             $stmtSelect->execute([$id]);
             $row = $stmtSelect->fetch();
-            if (!$row) {
-                continue;
+            if ($row) {
+                $claimedRows[] = $row;
+            }
+        }
+
+        if (($cfg['provider'] ?? '') === 'smsgate' && !empty($claimedRows)) {
+            // Regroupe par texte identique (jusqu'à 50 numéros par requête HTTP pour envoi instantané)
+            $groups = [];
+            foreach ($claimedRows as $row) {
+                $key = sha1((string)$row['message']);
+                $groups[$key]['message'] = (string)$row['message'];
+                $groups[$key]['rows'][]  = $row;
             }
 
-            $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
-            // 1 seul réessai automatique immédiat en cas d'erreur réseau transitoire
-            if (!$result['success'] && (int)$row['tentatives'] < 2) {
-                usleep(500000);
+            foreach ($groups as $group) {
+                $chunks = array_chunk($group['rows'], 50);
+                foreach ($chunks as $chunk) {
+                    $phones = array_map(fn($r) => (string)$r['telephone'], $chunk);
+                    $result = send_smsgate_batch($phones, $group['message'], $cfg);
+                    if (!$result['success']) {
+                        usleep(300000);
+                        $result = send_smsgate_batch($phones, $group['message'], $cfg);
+                    }
+
+                    $nowStr = date('Y-m-d H:i:s');
+                    foreach ($chunk as $r) {
+                        $stats['processed']++;
+                        if ($result['success']) {
+                            $stmtDone->execute(['envoye', $result['response'], $nowStr, (int)$r['id']]);
+                            $stats['sent']++;
+                        } else {
+                            $stmtDone->execute(['echoue', $result['response'], null, (int)$r['id']]);
+                            $stats['failed']++;
+                        }
+                    }
+                }
+            }
+        } else {
+            foreach ($claimedRows as $row) {
+                $id = (int)$row['id'];
                 $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
-            }
+                if (!$result['success'] && (int)$row['tentatives'] < 2) {
+                    usleep(400000);
+                    $result = send_single_sms((string)$row['telephone'], (string)$row['message'], $cfg);
+                }
 
-            $stats['processed']++;
-
-            if ($result['success']) {
-                $stmtDone->execute(['envoye', $result['response'], date('Y-m-d H:i:s'), $id]);
-                $stats['sent']++;
-            } else {
-                $stmtDone->execute(['echoue', $result['response'], null, $id]);
-                $stats['failed']++;
-            }
-
-            // Pause anti-saturation SIM / API entre chaque SMS
-            if (($cfg['provider'] ?? '') === 'smsgate' && $stats['processed'] < count($ids)) {
-                usleep(600000);
+                $stats['processed']++;
+                if ($result['success']) {
+                    $stmtDone->execute(['envoye', $result['response'], date('Y-m-d H:i:s'), $id]);
+                    $stats['sent']++;
+                } else {
+                    $stmtDone->execute(['echoue', $result['response'], null, $id]);
+                    $stats['failed']++;
+                }
             }
         }
 

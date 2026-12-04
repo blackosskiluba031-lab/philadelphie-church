@@ -261,3 +261,44 @@ function get_public_unread_counts(): array {
 
     return $counts;
 }
+
+/**
+ * Supprime automatiquement une seule fois les fiches fictives de démonstration (+336... / @email.fr)
+ */
+function cleanup_demo_seed_contacts(): void {
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    try {
+        if (get_param('cleanup_demo_seeds_v2', '0') === '1') {
+            return;
+        }
+
+        $pdo = db();
+        $demoPhones = [
+            '+33601020304', '+33605060708', '+33609101112', '+33613141516',
+            '+33617181920', '+33621222324', '+33625262728', '+33629303132'
+        ];
+        $placeholders = implode(',', array_fill(0, count($demoPhones), '?'));
+
+        $stmtFid = $pdo->prepare("DELETE FROM fideles WHERE telephone IN ($placeholders) OR email LIKE '%@email.fr'");
+        $stmtFid->execute($demoPhones);
+
+        $stmtPri = $pdo->prepare("DELETE FROM demandes_priere WHERE telephone IN ($placeholders)");
+        $stmtPri->execute($demoPhones);
+
+        try {
+            $stmtSms = $pdo->prepare("DELETE FROM sms_queue WHERE telephone IN ($placeholders)");
+            $stmtSms->execute($demoPhones);
+        } catch (Exception $e) {
+            // Table sms_queue peut ne pas encore exister
+        }
+
+        set_param('cleanup_demo_seeds_v2', '1', 'Nettoyage unique des contacts fictifs de démonstration');
+    } catch (Exception $e) {
+        error_log('Erreur cleanup_demo_seed_contacts: ' . $e->getMessage());
+    }
+}

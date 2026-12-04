@@ -9,8 +9,8 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db_helpers.php';
 require_once __DIR__ . '/../includes/sms_gateway.php';
 
-// Accessible au Pasteur (Responsable) et au Développeur
-require_role([ROLE_RESPONSABLE, ROLE_DEVELOPPEUR]);
+// Accessible à l'Équipe Média et au Développeur (Communication & Médias)
+require_role([ROLE_MEDIA, ROLE_DEVELOPPEUR]);
 
 ensure_sms_tables();
 

@@ -230,7 +230,7 @@ include __DIR__ . '/../templates/admin_header.php';
                         <span style="font-size: 0.88rem; color: var(--text-secondary);">
                             📲 <strong>Passerelle SMS désactivée :</strong> aucun SMS ne sera envoyé automatiquement.
                         </span>
-                        <?php if (has_role(ROLE_RESPONSABLE)): ?>
+                        <?php if (has_role(ROLE_MEDIA)): ?>
                             <a href="<?= ADMIN_URL ?>/sms_gateway.php" class="btn btn-outline btn-sm">
                                 ⚙️ Configurer la passerelle SMS
                             </a>

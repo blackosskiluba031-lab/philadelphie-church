@@ -125,9 +125,14 @@ include __DIR__ . '/../templates/admin_header.php';
     </span>
 </div>
 
-<!-- Grille 2x2 des Graphiques Chart.js -->
+$canViewParoissial = has_role([ROLE_RESPONSABLE, ROLE_SECRETAIRE]);
+$canViewMedia      = has_role(ROLE_MEDIA);
+$canViewDons       = has_role([ROLE_RESPONSABLE]);
+?>
+<!-- Grille des Graphiques Chart.js adaptée au rôle -->
 <div class="grid grid-cols-2" style="gap: 2rem; margin-bottom: 2rem;">
 
+    <?php if ($canViewParoissial): ?>
     <!-- Graphique 1 : Présences aux Cultes -->
     <div class="card" style="padding: 1.5rem;">
         <div class="card-header">
@@ -155,13 +160,15 @@ include __DIR__ . '/../templates/admin_header.php';
             <canvas id="chartGroupes"></canvas>
         </div>
     </div>
+    <?php endif; ?>
 
+    <?php if ($canViewMedia): ?>
     <!-- Graphique 3 : Audiences Vidéos & Annonces -->
     <div class="card" style="padding: 1.5rem;">
         <div class="card-header">
             <div>
-                <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10B981; margin-bottom: 4px;">Impact & Diffusion</span>
-                <h3 class="card-title">Consultations des Vidéos & Annonces</h3>
+                <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #10B981; margin-bottom: 4px;">Impact &amp; Diffusion</span>
+                <h3 class="card-title">Consultations des Vidéos &amp; Annonces</h3>
             </div>
             <span style="font-size: 0.8rem; color: var(--text-muted);">Vues Enregistrées</span>
         </div>
@@ -169,20 +176,23 @@ include __DIR__ . '/../templates/admin_header.php';
             <canvas id="chartMedia"></canvas>
         </div>
     </div>
+    <?php endif; ?>
 
+    <?php if ($canViewDons): ?>
     <!-- Graphique 4 : Évolution des Dons & Dîmes -->
     <div class="card" style="padding: 1.5rem;">
         <div class="card-header">
             <div>
                 <span class="badge badge-gold" style="margin-bottom: 4px;">Trésorerie</span>
-                <h3 class="card-title">Collectes Mensuelles des Dons & Dîmes</h3>
+                <h3 class="card-title">Collectes Mensuelles des Dons &amp; Dîmes</h3>
             </div>
-            <span style="font-size: 0.8rem; color: var(--color-success); font-weight: 600;">Montants en €</span>
+            <span style="font-size: 0.8rem; color: var(--color-success); font-weight: 600;">Montants</span>
         </div>
         <div style="position: relative; height: 300px; width: 100%;">
             <canvas id="chartDons"></canvas>
         </div>
     </div>
+    <?php endif; ?>
 
 </div>
 
@@ -218,14 +228,17 @@ document.addEventListener('DOMContentLoaded', () => {
     let colors = getChartThemeColors();
 
     // 1. Initialisation Graphique Présences
-    const ctxPresences = document.getElementById('chartPresences').getContext('2d');
+    let chartPresences = null;
+    const elPresences = document.getElementById('chartPresences');
+    if (elPresences) {
+    const ctxPresences = elPresences.getContext('2d');
     
     // Gradient or pour la courbe
     const gradientGold = ctxPresences.createLinearGradient(0, 0, 0, 300);
     gradientGold.addColorStop(0, 'rgba(217, 119, 6, 0.35)');
     gradientGold.addColorStop(1, 'rgba(217, 119, 6, 0.01)');
 
-    const chartPresences = new Chart(ctxPresences, {
+    chartPresences = new Chart(ctxPresences, {
         type: 'line',
         data: {
             labels: <?= json_encode($labelsPresence, JSON_UNESCAPED_UNICODE) ?>,
@@ -269,10 +282,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
+    }
 
     // 2. Initialisation Graphique Groupes (Doughnut)
-    const ctxGroupes = document.getElementById('chartGroupes').getContext('2d');
-    const chartGroupes = new Chart(ctxGroupes, {
+    let chartGroupes = null;
+    const elGroupes = document.getElementById('chartGroupes');
+    if (elGroupes) {
+    const ctxGroupes = elGroupes.getContext('2d');
+    chartGroupes = new Chart(ctxGroupes, {
         type: 'doughnut',
         data: {
             labels: <?= json_encode($labelsGroupes, JSON_UNESCAPED_UNICODE) ?>,
@@ -302,10 +319,14 @@ document.addEventListener('DOMContentLoaded', () => {
             cutout: '65%'
         }
     });
+    }
 
     // 3. Initialisation Graphique Vues Médias (Barres horizontales)
-    const ctxMedia = document.getElementById('chartMedia').getContext('2d');
-    const chartMedia = new Chart(ctxMedia, {
+    let chartMedia = null;
+    const elMedia = document.getElementById('chartMedia');
+    if (elMedia) {
+    const ctxMedia = elMedia.getContext('2d');
+    chartMedia = new Chart(ctxMedia, {
         type: 'bar',
         data: {
             labels: <?= json_encode($labelsMedia, JSON_UNESCAPED_UNICODE) ?>,
@@ -345,10 +366,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
+    }
 
     // 4. Initialisation Graphique Dons
-    const ctxDons = document.getElementById('chartDons').getContext('2d');
-    const chartDons = new Chart(ctxDons, {
+    let chartDons = null;
+    const elDons = document.getElementById('chartDons');
+    if (elDons) {
+    const ctxDons = elDons.getContext('2d');
+    chartDons = new Chart(ctxDons, {
         type: 'bar',
         data: {
             labels: <?= json_encode($labelsDons, JSON_UNESCAPED_UNICODE) ?>,
@@ -395,6 +420,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
+    }
 
     // ÉCOUTEUR D'ÉVÉNEMENT : Adaptation instantanée des graphiques lors du clic sur le commutateur de thème
     window.addEventListener('themeChanged', (e) => {

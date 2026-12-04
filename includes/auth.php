@@ -49,17 +49,14 @@ function has_role(string|array $allowedRoles): bool {
         $allowedRoles = [$allowedRoles];
     }
 
-    // Hiérarchie : developpeur > responsable > media > secretaire
-    // Le responsable a accès aux fonctions media et secrétaire
-    if ($currentRole === ROLE_RESPONSABLE && (in_array(ROLE_MEDIA, $allowedRoles, true) || in_array(ROLE_SECRETAIRE, $allowedRoles, true))) {
+    // Hiérarchie stricte par domaine :
+    // - Le développeur a accès à tout (géré ci-dessus)
+    // - Le responsable (Pasteur) gère la Pastorale et la Gestion Paroissiale (secrétariat), PAS Communication & Médias
+    if ($currentRole === ROLE_RESPONSABLE && in_array(ROLE_SECRETAIRE, $allowedRoles, true)) {
         return true;
     }
 
-    // Le rôle media a accès aux fonctions secrétaire
-    if ($currentRole === ROLE_MEDIA && in_array(ROLE_SECRETAIRE, $allowedRoles, true)) {
-        return true;
-    }
-
+    // - Le rôle media est strictement limité à Communication & Médias
     return in_array($currentRole, $allowedRoles, true);
 }
 

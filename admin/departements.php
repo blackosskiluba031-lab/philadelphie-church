@@ -8,7 +8,7 @@ require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db_helpers.php';
 
-require_login();
+require_role([ROLE_RESPONSABLE, ROLE_SECRETAIRE, ROLE_DEVELOPPEUR]);
 
 $adminHeaderTitle = 'Départements & Ministères';
 $pageTitle = 'Départements';
