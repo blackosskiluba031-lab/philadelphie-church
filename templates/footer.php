@@ -85,8 +85,8 @@ $isPage = function ($pattern) use ($currentUri) {
             <div>
                 &copy; <?= date('Y') ?> <?= e($church['nom'] ?? 'Philadelphie Church') ?> • CFCG GARENGANZE.
                 <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px;">
-                    Maintenance & hébergement application : <strong>0990945558</strong> • Infos :
-                    <strong>0901247908</strong>
+                    Transfert &amp; Mobile Money : <strong><?= e(function_exists('get_param') ? get_param('paiement_support_app', '0995239872') : '0995239872') ?></strong> • Infos :
+                    <strong><?= e(function_exists('get_param') ? get_param('contact_support_app', '0901247908') : '0901247908') ?></strong>
                 </div>
             </div>
             <div style="display: flex; align-items: center; gap: 14px;">
@@ -108,7 +108,11 @@ $isPage = function ($pattern) use ($currentUri) {
      ═══════════════════════════════════════════════════════ -->
 <?php
 $bottomUnread = function_exists('get_public_unread_counts') ? get_public_unread_counts() : [
-    'annonces' => 0, 'publications' => 0, 'videos' => 0, 'evenements' => 0, 'has_live' => false
+    'annonces' => 0,
+    'publications' => 0,
+    'videos' => 0,
+    'evenements' => 0,
+    'has_live' => false
 ];
 ?>
 <nav class="mobile-bottom-nav" aria-label="Navigation mobile">
@@ -121,7 +125,8 @@ $bottomUnread = function_exists('get_public_unread_counts') ? get_public_unread_
         <span class="bottom-nav-icon">
             📢
             <?php if ($bottomUnread['annonces'] > 0): ?>
-                <span class="bottom-nav-badge"><?= $bottomUnread['annonces'] > 9 ? '9+' : $bottomUnread['annonces'] ?></span>
+                <span
+                    class="bottom-nav-badge"><?= $bottomUnread['annonces'] > 9 ? '9+' : $bottomUnread['annonces'] ?></span>
             <?php endif; ?>
         </span>
         <span>Annonces</span>
@@ -130,7 +135,8 @@ $bottomUnread = function_exists('get_public_unread_counts') ? get_public_unread_
         <span class="bottom-nav-icon">
             💬
             <?php if ($bottomUnread['publications'] > 0): ?>
-                <span class="bottom-nav-badge"><?= $bottomUnread['publications'] > 9 ? '9+' : $bottomUnread['publications'] ?></span>
+                <span
+                    class="bottom-nav-badge"><?= $bottomUnread['publications'] > 9 ? '9+' : $bottomUnread['publications'] ?></span>
             <?php endif; ?>
         </span>
         <span>Publications</span>
@@ -150,7 +156,8 @@ $bottomUnread = function_exists('get_public_unread_counts') ? get_public_unread_
         <span class="bottom-nav-icon">
             📅
             <?php if ($bottomUnread['evenements'] > 0): ?>
-                <span class="bottom-nav-badge"><?= $bottomUnread['evenements'] > 9 ? '9+' : $bottomUnread['evenements'] ?></span>
+                <span
+                    class="bottom-nav-badge"><?= $bottomUnread['evenements'] > 9 ? '9+' : $bottomUnread['evenements'] ?></span>
             <?php endif; ?>
         </span>
         <span>Programme</span>

@@ -11,7 +11,7 @@ $pageTitle = 'Soutenir l’Œuvre & l’Application | Dons & Dîmes';
 $isHeroPage = true;
 $church = get_church_info();
 $deviseDefaut = get_param('devise_defaut', 'FC');
-$numeroPaiementSupport = get_param('paiement_support_app', '0990945558');
+$numeroPaiementSupport = get_param('paiement_support_app', '0995239872');
 $numeroContactSupport = get_param('contact_support_app', '0901247908');
 $errors = [];
 $success = false;
@@ -215,12 +215,12 @@ echo render_church_hero(
                 <h4 style="font-size: 0.95rem; margin-bottom: 0.5rem; color: var(--accent-amber);">📱 Mobile Money (Dons
                     du Culte)</h4>
                 <p style="font-size: 0.85rem; color: var(--text-muted); line-height: 1.6; margin-bottom: 0.75rem;">
-                    <strong>Numéro Paroissial :</strong> <?= e($church['telephone'] ?? '0990945558') ?><br>
+                    <strong>Numéro Paroissial (Pasteur) :</strong> <?= e($numeroPaiementSupport) ?><br>
                     <strong>Devises acceptées :</strong> FC et USD ($)<br>
                     <strong>Motif conseillé :</strong> [Votre Nom] - Dîme / Offrande
                 </p>
                 <button type="button" class="btn-church-outline" style="padding: 4px 10px; font-size: 0.78rem;"
-                    onclick="navigator.clipboard.writeText('<?= e($church['telephone'] ?? '0990945558') ?>'); alert('Numéro copié !');">
+                    onclick="navigator.clipboard.writeText('<?= e($numeroPaiementSupport) ?>'); alert('Numéro <?= e($numeroPaiementSupport) ?> copié !');">
                     📋 Copier le numéro
                 </button>
             </div>

@@ -11,6 +11,9 @@ require_once __DIR__ . '/functions.php';
 function get_church_info(): array {
     static $church = null;
     if ($church === null) {
+        if (function_exists('sync_transfer_phone_once')) {
+            sync_transfer_phone_once();
+        }
         try {
             $stmt = db()->query("SELECT * FROM eglise LIMIT 1");
             $church = $stmt->fetch() ?: [
@@ -308,5 +311,27 @@ function cleanup_demo_seed_contacts(): void {
         set_param('cleanup_demo_seeds_v2', '1', 'Nettoyage unique des contacts fictifs de démonstration');
     } catch (Exception $e) {
         error_log('Erreur cleanup_demo_seed_contacts: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Met à jour automatiquement une seule fois le numéro de transfert Mobile Money vers le numéro du Pasteur (0995239872)
+ */
+function sync_transfer_phone_once(): void {
+    static $checked = false;
+    if ($checked) {
+        return;
+    }
+    $checked = true;
+
+    try {
+        if (get_param('migration_transfer_phone_0995239872', '0') === '1') {
+            return;
+        }
+        set_param('paiement_support_app', '0995239872', 'Numéro officiel de transfert Mobile Money (Pasteur)');
+        db()->exec("UPDATE eglise SET telephone = '0995239872' WHERE telephone IS NULL OR TRIM(telephone) = '' OR telephone = '0990945558' OR telephone LIKE '+33%'");
+        set_param('migration_transfer_phone_0995239872', '1', 'Migration numéro transfert Pasteur');
+    } catch (Exception $e) {
+        error_log('Erreur sync_transfer_phone_once: ' . $e->getMessage());
     }
 }

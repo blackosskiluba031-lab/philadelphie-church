@@ -42,7 +42,7 @@ try {
     $initialParams = [
         'devise_defaut' => 'FC',
         'contact_support_app' => '0901247908',
-        'paiement_support_app' => '0990945558',
+        'paiement_support_app' => '0995239872',
         'hero_bg_accueil' => 'https://images.unsplash.com/photo-1438232992991-995b7058bbb3?auto=format&fit=crop&w=1920&q=80',
         'hero_bg_programme' => 'https://images.unsplash.com/photo-1510525009512-ad7fc13eefab?auto=format&fit=crop&w=1920&q=80',
         'hero_bg_videos' => 'https://images.unsplash.com/photo-1519491050282-cf00c82424b4?auto=format&fit=crop&w=1920&q=80',

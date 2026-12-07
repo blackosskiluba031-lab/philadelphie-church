@@ -46,7 +46,7 @@ $currentTheme = $_COOKIE['app_theme'] ?? 'dark';
 </head>
 <body>
 <?php
-$numPaiementTop = function_exists('get_param') ? get_param('paiement_support_app', '0990945558') : '0990945558';
+$numPaiementTop = function_exists('get_param') ? get_param('paiement_support_app', '0995239872') : '0995239872';
 $numContactTop  = function_exists('get_param') ? get_param('contact_support_app', '0901247908') : '0901247908';
 ?>
 <?php include __DIR__ . '/navbar.php'; ?>

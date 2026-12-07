@@ -478,7 +478,7 @@ include __DIR__ . '/templates/header.php';
                         💳 Envoi Mobile Money (RDC)
                     </div>
                     <div style="font-size: 1.4rem; font-weight: 800; color: #FFF; margin: 6px 0;">
-                        0990945558
+                        <?= e(function_exists('get_param') ? get_param('paiement_support_app', '0995239872') : '0995239872') ?>
                     </div>
                     <div style="font-size: 0.85rem; color: var(--text-muted);">
                         M-Pesa • Airtel Money • Orange Money (FC & USD)
