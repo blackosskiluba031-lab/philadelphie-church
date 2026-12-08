@@ -55,15 +55,18 @@ function get_sms_config(): array {
         }
     }
 
+    $envUser = getenv('SMSGATE_USER') ?: '';
+    $envPass = getenv('SMSGATE_PASS') ?: '';
+
     return [
         'enabled'      => get_param('sms_enabled', '0') === '1',
         'auto_annonces'=> get_param('sms_auto_annonces', '1') === '1',
         'provider'     => get_param('sms_provider', 'simulation'),
-        'sender_id'    => get_param('sms_sender_id', 'Philadelphie'),
+        'sender_id'    => get_param('sms_sender_id', '0995239872'),
         'country_code' => get_param('sms_default_country_code', '+243'),
         'api_url'      => get_param('sms_api_url', ''),
-        'api_user'     => get_param('sms_api_user', ''),
-        'api_key'      => get_param('sms_api_key', ''),
+        'api_user'     => $envUser !== '' ? $envUser : get_param('sms_api_user', ''),
+        'api_key'      => $envPass !== '' ? $envPass : get_param('sms_api_key', ''),
         'sim_number'   => (int)get_param('sms_sim_number', '0'),
         'worker_secret'=> $secret,
     ];

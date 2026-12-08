@@ -117,6 +117,14 @@ include __DIR__ . '/../templates/admin_header.php';
             <a href="<?= ADMIN_URL ?>/presences.php" class="btn btn-primary btn-sm">
                 ✍️ Pointer un culte
             </a>
+            <?php if (!$isMedia): ?>
+            <a href="<?= ADMIN_URL ?>/annonces.php?action=create" class="btn btn-outline btn-sm">
+                📢 Rédiger une annonce
+            </a>
+            <a href="<?= ADMIN_URL ?>/sms_gateway.php" class="btn btn-outline btn-sm">
+                📲 Passerelle SMS
+            </a>
+            <?php endif; ?>
             <a href="<?= ADMIN_URL ?>/fideles.php?action=create" class="btn btn-outline btn-sm">
                 👥 Ajouter un fidèle
             </a>

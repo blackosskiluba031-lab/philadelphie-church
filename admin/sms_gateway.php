@@ -9,8 +9,8 @@ require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/db_helpers.php';
 require_once __DIR__ . '/../includes/sms_gateway.php';
 
-// Accessible à l'Équipe Média et au Développeur (Communication & Médias)
-require_role([ROLE_MEDIA, ROLE_DEVELOPPEUR]);
+// Accessible à l'Équipe Média, au Pasteur (Responsable) et au Développeur
+require_role([ROLE_MEDIA, ROLE_RESPONSABLE, ROLE_DEVELOPPEUR]);
 
 ensure_sms_tables();
 
@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $enabled      = isset($_POST['sms_enabled']) ? '1' : '0';
             $autoAnnonces = isset($_POST['sms_auto_annonces']) ? '1' : '0';
             $provider     = $_POST['sms_provider'] ?? 'simulation';
-            $senderId     = trim($_POST['sms_sender_id'] ?? 'Philadelphie');
+            $senderId     = trim($_POST['sms_sender_id'] ?? '0995239872');
             $countryCode  = trim($_POST['sms_default_country_code'] ?? '+243');
             $apiUrl       = trim($_POST['sms_api_url'] ?? '');
             $apiUser      = trim($_POST['sms_api_user'] ?? '');
@@ -46,7 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             set_param('sms_enabled', $enabled, 'Activation passerelle SMS');
             set_param('sms_auto_annonces', $autoAnnonces, 'Envoi automatique SMS à chaque nouvelle annonce');
             set_param('sms_provider', $provider, 'Fournisseur passerelle SMS');
-            set_param('sms_sender_id', $senderId ?: 'Philadelphie', 'Nom ou numéro expéditeur SMS');
+            set_param('sms_sender_id', $senderId ?: '0995239872', 'Nom ou numéro expéditeur SMS');
             set_param('sms_default_country_code', $countryCode ?: '+243', 'Indicatif pays par défaut (RDC +243)');
             set_param('sms_api_url', $apiUrl, 'URL Endpoint Webhook / Passerelle Android');
             set_param('sms_api_user', $apiUser, 'Identifiant / Username / Account SID');
@@ -262,9 +262,9 @@ include __DIR__ . '/../templates/admin_header.php';
 
             <div class="grid grid-cols-2" style="margin-bottom: 1rem;">
                 <div class="form-group">
-                    <label for="sms_sender_id" class="form-label">Nom / Numéro Expéditeur (Sender ID)</label>
+                    <label for="sms_sender_id" class="form-label">Nom / Numéro Expéditeur (Pasteur : 0995239872)</label>
                     <input type="text" id="sms_sender_id" name="sms_sender_id" class="form-control"
-                           value="<?= e($cfg['sender_id']) ?>" placeholder="Philadelphie ou +243...">
+                           value="<?= e($cfg['sender_id']) ?>" placeholder="0995239872 ou Philadelphie">
                 </div>
 
                 <div class="form-group" id="field_api_user">
