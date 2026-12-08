@@ -114,6 +114,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header('Location: ' . ADMIN_URL . '/sms_gateway.php');
             exit;
         }
+
+        if ($postAction === 'sync_smsgate_status') {
+            $cfg = get_sms_config();
+            $recentRows = db()->query("SELECT id, reponse_api FROM sms_queue WHERE provider = 'smsgate' ORDER BY id DESC LIMIT 15")->fetchAll();
+            $checked = 0;
+            $updatedFailed = 0;
+            $stmtUpd = db()->prepare("UPDATE sms_queue SET statut = ?, reponse_api = ? WHERE id = ?");
+
+            foreach ($recentRows as $r) {
+                $smsgateId = '';
+                if (preg_match('/"id"\s*:\s*"([^"]+)"/', (string)$r['reponse_api'], $m)) {
+                    $smsgateId = $m[1];
+                } elseif (preg_match('/\(id=([^\)]+)\)/', (string)$r['reponse_api'], $m)) {
+                    $smsgateId = $m[1];
+                }
+
+                if ($smsgateId !== '') {
+                    $remote = fetch_smsgate_message_status($smsgateId, $cfg);
+                    if ($remote && !empty($remote['state'])) {
+                        $checked++;
+                        $state = $remote['state'];
+                        $recInfo = !empty($remote['recipients'][0]) ? json_encode($remote['recipients'][0], JSON_UNESCAPED_UNICODE) : json_encode($remote, JSON_UNESCAPED_UNICODE);
+                        $newStatus = ($state === 'Failed' || $state === 'Cancelled') ? 'echoue' : 'envoye';
+                        if ($newStatus === 'echoue') {
+                            $updatedFailed++;
+                        }
+                        $stmtUpd->execute([$newStatus, "SMSGate [{$state}] (id={$smsgateId}) : " . mb_substr($recInfo, 0, 220), (int)$r['id']]);
+                    }
+                }
+            }
+            set_flash('info', "Synchronisation SMSGate terminée : {$checked} message(s) vérifié(s) auprès du téléphone, {$updatedFailed} échec(s) détecté(s).");
+            header('Location: ' . ADMIN_URL . '/sms_gateway.php');
+            exit;
+        }
     }
 }
 
@@ -362,9 +396,18 @@ include __DIR__ . '/../templates/admin_header.php';
 
 <!-- Journal des SMS -->
 <div class="card">
-    <div class="card-header">
-        <h3 class="card-title">📜 Journal des Derniers Envois SMS</h3>
-        <span style="font-size: 0.85rem; color: var(--text-muted);">40 derniers enregistrements</span>
+    <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+        <div>
+            <h3 class="card-title">📜 Journal des Derniers Envois SMS</h3>
+            <span style="font-size: 0.85rem; color: var(--text-muted);">40 derniers enregistrements</span>
+        </div>
+        <?php if ($cfg['provider'] === 'smsgate'): ?>
+            <form method="POST" action="<?= ADMIN_URL ?>/sms_gateway.php" style="margin: 0;">
+                <?= csrf_field() ?>
+                <input type="hidden" name="post_action" value="sync_smsgate_status">
+                <button type="submit" class="btn btn-outline btn-sm">🔍 Vérifier état réel sur le téléphone</button>
+            </form>
+        <?php endif; ?>
     </div>
 
     <div class="table-responsive">

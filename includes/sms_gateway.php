@@ -258,6 +258,83 @@ function trigger_sms_background_worker(): void {
 }
 
 /**
+ * Exécute une requête HTTP GET via cURL ou flux PHP natif
+ */
+function sms_http_get(string $url, array $headers = [], ?string $basicAuth = null): array {
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_HTTPGET        => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_CONNECTTIMEOUT => 6,
+            CURLOPT_HTTPHEADER     => $headers,
+        ]);
+        if ($basicAuth !== null) {
+            curl_setopt($ch, CURLOPT_USERPWD, $basicAuth);
+        }
+        $resp = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $err  = curl_error($ch);
+        curl_close($ch);
+
+        return [
+            'ok'     => ($err === '' && $code >= 200 && $code < 300),
+            'status' => $code,
+            'body'   => $resp !== false ? (string)$resp : $err,
+        ];
+    }
+
+    if ($basicAuth !== null) {
+        $headers[] = 'Authorization: Basic ' . base64_encode($basicAuth);
+    }
+    $ctx = stream_context_create([
+        'http' => [
+            'method'        => 'GET',
+            'header'        => implode("\r\n", $headers),
+            'timeout'       => 12,
+            'ignore_errors' => true,
+        ],
+    ]);
+    $resp = @file_get_contents($url, false, $ctx);
+    $status = 0;
+    if (!empty($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+        $status = (int)$m[1];
+    }
+    return [
+        'ok'     => ($status >= 200 && $status < 300),
+        'status' => $status,
+        'body'   => $resp !== false ? (string)$resp : 'Erreur réseau HTTP',
+    ];
+}
+
+/**
+ * Interroge SMSGate pour obtenir l'état réel sur le téléphone (Pending / Processed / Sent / Delivered / Failed)
+ */
+function fetch_smsgate_message_status(string $msgId, array $cfg): ?array {
+    $username = trim((string)($cfg['api_user'] ?? ''));
+    $password = trim((string)($cfg['api_key'] ?? ''));
+    if ($username === '' || $password === '' || $msgId === '') {
+        return null;
+    }
+
+    $baseUrl = trim((string)($cfg['api_url'] ?? ''));
+    if ($baseUrl === '') {
+        $statusUrl = 'https://api.sms-gate.app/3rdparty/v1/messages/' . rawurlencode($msgId);
+    } else {
+        $root = preg_replace('#/(3rdparty/v1/)?(message|messages)$#i', '', rtrim($baseUrl, '/'));
+        $statusUrl = $root . (str_contains($baseUrl, '3rdparty') ? '/3rdparty/v1/messages/' : '/messages/') . rawurlencode($msgId);
+    }
+
+    $res = sms_http_get($statusUrl, ['Accept: application/json'], $username . ':' . $password);
+    if (!$res['ok']) {
+        return null;
+    }
+    $data = json_decode($res['body'], true);
+    return is_array($data) ? $data : null;
+}
+
+/**
  * Exécute une requête HTTP POST via cURL ou flux PHP natif
  */
 function sms_http_post(string $url, $body, array $headers = [], ?string $basicAuth = null): array {
@@ -336,7 +413,7 @@ function send_smsgate_batch(array $phones, string $message, array $cfg): array {
         'textMessage'        => ['text' => $message],
         'phoneNumbers'       => array_values($phones),
         'priority'           => 100, // Haute priorité : contourne les délais de file
-        'withDeliveryReport' => false,
+        'withDeliveryReport' => true,
     ];
     if (!empty($cfg['sim_number']) && in_array((int)$cfg['sim_number'], [1, 2], true)) {
         $payload['simNumber'] = (int)$cfg['sim_number'];
